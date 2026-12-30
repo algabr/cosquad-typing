@@ -6,7 +6,8 @@
 //!   E  the recording is over: answer with the final text
 //!   X  drop the recording
 //! Messages out, on stdout, one JSON object per line:
-//!   {"type":"ready"}, {"type":"partial"|"final","lang":"en","text":"..."}, {"type":"error","text":"..."}
+//!   {"type":"ready"}, {"type":"partial"|"final","lang":"en","fixed":0,"text":"..."}, {"type":"error","text":"..."}
+//!   fixed: how many characters at the start of the text won't change any more
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -72,9 +73,9 @@ fn json(s: &str) -> String {
     out
 }
 
-fn emit(kind: &str, lang: &str, text: &str) {
+fn emit(kind: &str, lang: &str, fixed: usize, text: &str) {
     let mut out = io::stdout().lock();
-    let line = format!("{{\"type\":{},\"lang\":{},\"text\":{}}}\n", json(kind), json(lang), json(text));
+    let line = format!("{{\"type\":{},\"lang\":{},\"fixed\":{fixed},\"text\":{}}}\n", json(kind), json(lang), json(text));
     if out.write_all(line.as_bytes()).and_then(|_| out.flush()).is_err() {
         std::process::exit(0); // the window is gone
     }
@@ -176,7 +177,7 @@ impl<'e> Take<'e> {
         if let Some((open, tail)) = latest {
             let text = join(self.done.iter().chain(&open).chain(&tail));
             if text != self.shown {
-                emit("partial", LANGS[self.lang], &text);
+                emit("partial", LANGS[self.lang], join(&self.done).chars().count(), &text);
                 self.shown = text;
             }
         }
@@ -240,7 +241,7 @@ fn run(engine: &Engine, input: &Receiver<Msg>) {
                         if !text.is_empty() {
                             usual = lang;
                         }
-                        emit("final", LANGS[lang], &text);
+                        emit("final", LANGS[lang], text.chars().count(), &text);
                     }
                 }
                 Msg::Cancel => take = None,
@@ -264,7 +265,7 @@ fn main() {
                 }
                 Ok(None) => return,
                 Err(e) => {
-                    emit("error", "", &format!("bad input: {e}"));
+                    emit("error", "", 0, &format!("bad input: {e}"));
                     std::process::exit(1);
                 }
             }
@@ -272,11 +273,11 @@ fn main() {
     });
     match Engine::load(&dir) {
         Ok(engine) => {
-            emit("ready", "", "");
+            emit("ready", "", 0, "");
             run(&engine, &input);
         }
         Err(e) => {
-            emit("error", "", &e);
+            emit("error", "", 0, &e);
             std::process::exit(1);
         }
     }

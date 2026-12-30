@@ -2,7 +2,7 @@
 # Builds voice-typing_<version>_amd64.deb from the compiled engine, the app and the models.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
-version=0.3.0
+version=0.4.0
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root="$work/root"
@@ -23,12 +23,12 @@ Package: voice-typing
 Version: $version
 Architecture: amd64
 Maintainer: Local build <root@localhost>
-Depends: python3, python3-pyqt6, xdotool, pipewire-bin, libx11-6, libc6
+Depends: python3, python3-pyqt6, xdotool, pipewire-bin, libx11-6, libxi6, libxtst6, libc6
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Description: Speak English or Arabic and the text goes where your cursor is
- Works offline in any app on an X11 desktop, by a shortcut or a floating button.
+ Works offline in any app on an X11 desktop, by a shortcut or a small bar.
  Built on tinyasr (GPL-3.0-or-later).
 C
 chmod -R u=rwX,go=rX "$root"

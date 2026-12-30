@@ -1,14 +1,16 @@
 #!/usr/bin/python3
-"""Voice Typing: tap or hold a shortcut, or click a floating button, speak English or Arabic, and the text goes where your cursor is.
+"""Voice Typing: hold or tap a shortcut, or click a small bar, speak English or Arabic, and the text goes where your cursor is.
 
 Everything runs on this computer: pw-record hears the microphone, voice-engine recognizes the speech, and xdotool
-presses the paste keys. Recordings are never saved. Needs an X11 desktop.
+presses the keys that write the text. Recordings are never saved. Needs an X11 desktop.
 """
 
 import argparse
 import array
+import collections
 import ctypes
 import json
+import math
 import os
 import re
 import signal
@@ -16,16 +18,24 @@ import struct
 import subprocess
 import sys
 import time
+import unicodedata
+from difflib import SequenceMatcher
 
-from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QProcess, QRectF, QSettings, QSocketNotifier, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QClipboard, QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QProcess, QRectF, QSettings, QSize, QSocketNotifier, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QActionGroup, QClipboard, QColor, QCursor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-                             QPlainTextEdit, QPushButton, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit, QMenu,
+                             QPlainTextEdit, QPushButton, QRadioButton, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_SHORTCUT = "Ctrl+Shift+Space"
-LANGUAGES = {"auto": "Auto", "en": "English", "ar": "العربية"}
+LANGUAGES = {"auto": "AUTO", "en": "EN", "ar": "AR"}
+STYLES = {
+    "careful": ("While I speak: careful", "About 2 seconds behind you. Wrong words are corrected after each sentence."),
+    "fast": ("While I speak: fast", "Every word at once. Words are often deleted and written again."),
+    "end": ("When I finish", "The whole text in one go. Nothing is ever deleted."),
+}
+NO_SOUND = "No sound from the microphone. Is it connected and not muted?"
 MAX_SECONDS = 600
 LOADING = "Loading…"
 HOLD_MS = 500  # a shortcut held for longer than this is a hold, not a tap
@@ -55,9 +65,12 @@ def is_terminal(window_classes):
     return bool({n.lower() for n in window_classes} & (TERMINALS | OLD_TERMINALS))
 
 
-def as_command(text):
-    """One sentence as it is written in a terminal: no capital at the start, no full stop at the end. Longer text is left alone."""
-    if re.search(r"[.!?؟…]\s", text):
+def as_command(text, fixed=None):
+    """One sentence as it is written in a terminal: no capital at the start, no full stop at the end. Longer text is left alone.
+
+    In live text only the first `fixed` characters are final: a full stop after them may still go away.
+    """
+    if re.search(r"[.!?؟…]\s", text if fixed is None else text[:fixed + 1]):
         return text
     if len(text) > 1 and text.endswith(".") and not text.endswith(".."):
         text = text[:-1]
@@ -69,16 +82,6 @@ def as_command(text):
 
 def first_existing(*paths):
     return next((p for p in paths if os.path.exists(p)), paths[0])
-
-
-def last_words(text, fits):
-    """The end of the text, from a word start: as much as fits."""
-    if fits(text):
-        return text
-    words = text.split(" ")[-40:]
-    while len(words) > 1 and not fits("… " + " ".join(words)):
-        words.pop(0)
-    return "… " + " ".join(words)
 
 
 # ---------------------------------------------------------------- the user's own words
@@ -140,7 +143,13 @@ class Words:
         self.pairs = [p for p in self.pairs if p[0] != heard]
         self._save()
 
-    def fix(self, text):
+    def fix(self, text, end=None):
+        """The text with the corrections; with `end`, only up to there, and not with half of a correction."""
+        if end is not None:
+            for m in self.pattern.finditer(text) if self.pattern else ():
+                if m.start() < end < m.end():
+                    end = m.start()
+            text = text[:end].rstrip()
         if not self.pattern:
             return text
         return self.pattern.sub(lambda m: self.wanted.get(self.key(m.group()), m.group()), text)
@@ -176,6 +185,10 @@ class XClassHint(ctypes.Structure):
     _fields_ = [("name", ctypes.c_void_p), ("cls", ctypes.c_void_p)]
 
 
+class XModifierKeymap(ctypes.Structure):
+    _fields_ = [("max_keypermod", ctypes.c_int), ("modifiermap", ctypes.POINTER(ctypes.c_ubyte))]
+
+
 def load_xlib():
     x = ctypes.CDLL("libX11.so.6")
     p, ul, i, u = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
@@ -195,9 +208,15 @@ def load_xlib():
         ("XUngrabKey", i, [p, i, u, ul]),
         ("XConnectionNumber", i, [p]),
         ("XPending", i, [p]),
-        ("XkbSetDetectableAutoRepeat", i, [p, i, out(i)]),
         ("XNextEvent", i, [p, p]),
         ("XSync", i, [p, i]),
+        ("XUngrabKeyboard", i, [p, ul]),
+        ("XkbLockGroup", i, [p, u, u]),
+        ("XQueryKeymap", i, [p, ctypes.c_char_p]),
+        ("XGetModifierMapping", out(XModifierKeymap), [p]),
+        ("XFreeModifiermap", i, [out(XModifierKeymap)]),
+        ("XGetEventData", i, [p, p]),
+        ("XFreeEventData", None, [p, p]),
         ("XFree", i, [p]),
     ]:
         f = getattr(x, name)
@@ -214,6 +233,8 @@ class X11:
     @classmethod
     def setup(cls):
         cls.lib = load_xlib()
+        cls.xtst = ctypes.CDLL("libXtst.so.6")
+        cls.xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
 
         def on_error(_display, _event):
@@ -272,16 +293,162 @@ class X11:
                 names.append((not (sym < 0x80 or sym >= 0xFF00), group, name.decode()))
         return min(names)[2] if names else ""
 
-    def modifiers_down(self):
+    def _pointer_mask(self):
         a, b = ctypes.c_ulong(), ctypes.c_ulong()
         n = [ctypes.c_int() for _ in range(4)]
         mask = ctypes.c_uint()
         self.lib.XQueryPointer(self.display, self.root, ctypes.byref(a), ctypes.byref(b), *map(ctypes.byref, n), ctypes.byref(mask))
-        return bool(mask.value & (SHIFT | CONTROL | ALT | SUPER))
+        return mask.value
+
+    def modifiers_down(self):
+        return bool(self._pointer_mask() & (SHIFT | CONTROL | ALT | SUPER))
+
+    def key_down(self, code):
+        keys = ctypes.create_string_buffer(32)
+        self.lib.XQueryKeymap(self.display, keys)
+        return bool(keys.raw[code >> 3] >> (code & 7) & 1)
+
+    def modifier_keys(self):
+        """The keycodes for Shift, Lock, Control, Mod1 (Alt), Mod2 (Num Lock), Mod3, Mod4 (Super) and Mod5."""
+        m = self.lib.XGetModifierMapping(self.display)
+        n = m[0].max_keypermod
+        rows = [[c for c in m[0].modifiermap[i * n:(i + 1) * n] if c] for i in range(8)]
+        self.lib.XFreeModifiermap(m)
+        return rows
+
+    def lift_modifiers(self):
+        """Lets go of Ctrl, Shift, Alt and Super for the user, who is holding the shortcut."""
+        for i, row in enumerate(self.modifier_keys()):
+            if i not in (1, 4):  # not Caps Lock and Num Lock
+                for code in row:
+                    if self.key_down(code):
+                        self.xtst.XTestFakeKeyEvent(self.display, code, 0, 0)
+        self.lib.XSync(self.display, 0)
+
+    def unused_key(self):
+        """A keycode without a meaning."""
+        return next((c for c in range(255, 8, -1) if not any(self.lib.XkbKeycodeToKeysym(self.display, c, g, 0) for g in range(4))), 0)
+
+    def press(self, *codes):
+        """Presses these keys together and lets them go."""
+        for code in codes:
+            self.xtst.XTestFakeKeyEvent(self.display, code, 1, 0)
+        for code in reversed(codes):
+            self.xtst.XTestFakeKeyEvent(self.display, code, 0, 0)
+        self.lib.XSync(self.display, 0)
+
+    def layout(self, group=None):
+        """The keyboard layout in use, of up to four; with `group`, changes to that one."""
+        if group is not None:
+            self.lib.XkbLockGroup(self.display, 0x100, group)  # 0x100: XkbUseCoreKbd
+            self.lib.XSync(self.display, 0)
+        return self._pointer_mask() >> 13 & 3
+
+
+class XIEventMask(ctypes.Structure):
+    _fields_ = [("device", ctypes.c_int), ("length", ctypes.c_int), ("mask", ctypes.c_char_p)]
+
+
+class XIRawEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("extension", ctypes.c_int), ("evtype", ctypes.c_int), ("time", ctypes.c_ulong), ("device", ctypes.c_int),
+                ("source", ctypes.c_int), ("detail", ctypes.c_int), ("flags", ctypes.c_int)]
+
+
+class XCookie(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("extension", ctypes.c_int), ("evtype", ctypes.c_int), ("cookie", ctypes.c_uint), ("data", ctypes.c_void_p)]
+
+
+class Touches:
+    """Notices the user's own keys and clicks while text is being written. They may move the cursor."""
+
+    KEY, BUTTON = 13, 15  # XI_RawKeyPress, XI_RawButtonPress
+
+    def __init__(self, hotkey):
+        self.hotkey = hotkey
+        self.x = X11()
+        self.count = self.expected = 0
+        self.shortcut = []  # times when the shortcut's key was pressed
+        self.on = False
+        self.available = False
+        try:
+            self.xi = ctypes.CDLL("libXi.so.6")
+        except OSError:
+            return
+        p, i = ctypes.c_void_p, ctypes.c_int
+        self.xi.XIQueryVersion.argtypes = [p, ctypes.POINTER(i), ctypes.POINTER(i)]
+        self.xi.XISelectEvents.argtypes = [p, ctypes.c_ulong, ctypes.POINTER(XIEventMask), i]
+        major, minor = i(2), i(1)
+        self.available = self.xi.XIQueryVersion(self.x.display, ctypes.byref(major), ctypes.byref(minor)) == 0
+
+    def _select(self, *kinds):
+        bits = bytearray(4)
+        for k in kinds:
+            bits[k >> 3] |= 1 << (k & 7)
+        mask = XIEventMask(1, len(bits), bytes(bits))  # 1: XIAllMasterDevices
+        self.xi.XISelectEvents(self.x.display, self.x.root, ctypes.byref(mask), 1)
+        self.x.lib.XSync(self.x.display, 0)
+
+    def start(self):
+        if self.available:
+            self.modifiers = {code for row in self.x.modifier_keys() for code in row}
+            if not self.on:
+                self.on = True
+                self._select(self.KEY, self.BUTTON)
+            self._read()
+        self.forget()
+
+    def stop(self):
+        if self.on:
+            self.on = False
+            self._select()
+            self._read()
+
+    def forget(self):
+        self.count = self.expected = 0
+        self.shortcut = []
+
+    def expect(self, keys):
+        """The app itself is about to press this many keys."""
+        self.expected += keys
+
+    def others(self):
+        """Were there keys or clicks that neither came from the app nor were meant for it?"""
+        if not self.on:
+            return False
+        self.x.lib.XSync(self.x.display, 0)
+        self._read()
+        typed = sum(at not in self.hotkey.times for at in self.shortcut)
+        if self.count + typed > self.expected:
+            return True
+        self.count = self.expected = 0
+        return False
+
+    def _read(self):
+        self.hotkey.read()
+        event = (ctypes.c_long * 24)()
+        cookie = ctypes.cast(event, ctypes.POINTER(XCookie))
+        while self.x.lib.XPending(self.x.display):
+            self.x.lib.XNextEvent(self.x.display, event)
+            if cookie[0].type != 35 or not self.x.lib.XGetEventData(self.x.display, event):  # 35: GenericEvent
+                continue
+            raw = ctypes.cast(cookie[0].data, ctypes.POINTER(XIRawEvent))[0]
+            kind, detail, at = cookie[0].evtype, raw.detail, raw.time
+            self.x.lib.XFreeEventData(self.x.display, event)
+            if kind == self.BUTTON:
+                # The wheel doesn't move the cursor, and the bar's own buttons are for the app.
+                if detail <= 3 and QApplication.widgetAt(QCursor.pos()) is None:
+                    self.count += 1
+            elif self.hotkey.keys and detail == self.hotkey.keys[0]:
+                if self.hotkey.down_at is None or at in self.hotkey.times:  # else it is held, and repeats
+                    self.shortcut.append(at)
+            elif detail not in self.modifiers and detail != self.hotkey.unused:
+                self.count += 1
 
 
 class Hotkey(QObject):
-    """A shortcut that works in every window."""
+    """A shortcut that works in every window. While it is held, other keys still reach the window in use."""
 
     pressed = pyqtSignal()
     released = pyqtSignal(int)  # how long it was held, in ms
@@ -289,12 +456,15 @@ class Hotkey(QObject):
     def __init__(self):
         super().__init__()
         self.x = X11()
-        self.x.lib.XkbSetDetectableAutoRepeat(self.x.display, 1, None)
         self.keys = None  # keycode and modifiers in use
         self.down_at = None
+        self.times = collections.deque(maxlen=20)  # of the latest presses, by the X server's clock
+        self.unused = self.x.unused_key()
         self.event = (ctypes.c_long * 24)()
         self.notifier = QSocketNotifier(self.x.lib.XConnectionNumber(self.x.display), QSocketNotifier.Type.Read, self)
-        self.notifier.activated.connect(self._read)
+        self.notifier.activated.connect(self.read)
+        self.watch = QTimer(self, interval=20)
+        self.watch.timeout.connect(self._still_down)
 
     def set(self, shortcut):
         """Uses this shortcut from now on. Returns why it can't be used, or None; the old one then stays."""
@@ -332,7 +502,7 @@ class Hotkey(QObject):
         self.x.lib.XSync(self.x.display, 0)
         if X11.failed:
             self._ungrab(keys)
-        self._read()
+        self.read()
         return not X11.failed
 
     def _ungrab(self, keys):
@@ -341,34 +511,54 @@ class Hotkey(QObject):
             self.x.lib.XUngrabKey(self.x.display, keys[0], keys[1] | locks, self.x.root)
         self.x.lib.XSync(self.x.display, 0)
         X11.failed = failed
-        self.down_at = None
+        self.let_go()
 
-    def _read(self):
+    def read(self):
         while self.x.lib.XPending(self.x.display):
             self.x.lib.XNextEvent(self.x.display, self.event)
-            kind = self.event[0] & 0xFFFFFFFF
-            at = self.event[7]  # the X server's clock, in ms
-            if kind == 2 and self.down_at is None:  # KeyPress, not repeated while held
-                self.down_at = at
+            code = (self.event[10] >> 32) & 0xFFFFFFFF
+            if self.event[0] & 0xFFFFFFFF != 2 or not self.keys or code != self.keys[0]:  # KeyPress
+                continue
+            self.times.append(self.event[7])
+            # Holding the key captures the whole keyboard, and then nothing could be written while the user speaks. So give
+            # the keyboard back. Each repeat of the key would capture it again: a press of another key stops the repeats,
+            # and until the next line only this app can see it.
+            if self.unused:
+                self.x.press(self.unused)
+            self.x.lib.XUngrabKeyboard(self.x.display, 0)
+            self.x.lib.XSync(self.x.display, 0)
+            if self.down_at is None:
+                self.down_at, self.down_code = time.monotonic(), code
+                self.watch.start()
                 self.pressed.emit()
-            elif kind == 3 and self.down_at is not None:  # KeyRelease
-                held, self.down_at = at - self.down_at, None
-                self.released.emit(max(0, held))
+
+    def _still_down(self):
+        if self.down_at is not None and not self.x.key_down(self.down_code):
+            held = time.monotonic() - self.down_at
+            self.let_go()
+            self.released.emit(int(held * 1000))
+
+    def let_go(self):
+        self.watch.stop()
+        self.down_at = None
 
 
-# ---------------------------------------------------------------- pasting
+# ---------------------------------------------------------------- writing
 
 
 class Transcript(QMimeData):
-    """Clipboard text that knows when an app last read it."""
+    """Clipboard text that knows when and how often it was read."""
 
     def __init__(self, text):
         super().__init__()
         self.read_at = 0.0
+        self.reads = 0
         self.setText(text)
+        self.setData("x-kde-passwordManagerHint", b"secret")  # keeps the pieces out of clipboard histories
 
     def retrieveData(self, mime, kind):
         self.read_at = time.monotonic()
+        self.reads += 1
         return super().retrieveData(mime, kind)
 
 
@@ -385,72 +575,260 @@ def copy_of_clipboard(clipboard):
     return copy
 
 
-class Paster(QObject):
-    """Puts text where the cursor is, by way of the clipboard, then puts the clipboard back."""
+class Stable:
+    """Finds the words of the live text that have stopped changing."""
 
-    done = pyqtSignal(str)
+    SECONDS = 1.5  # a word has to stay the same for this long...
+    BEHIND = 3  # ...with this many words after it
 
-    def __init__(self, x):
+    def __init__(self):
+        self.words = []  # each with the time since when it and all before it are the same
+
+    def update(self, text, now):
+        same, words = True, []
+        for i, word in enumerate(text.split(" ")):
+            same = same and i < len(self.words) and self.words[i][0] == word
+            words.append((word, self.words[i][1] if same else now))
+        self.words = words
+
+    def length(self, now):
+        """How many characters at the start of the text are stable."""
+        n = 0
+        while n < len(self.words) - self.BEHIND and now - self.words[n][1] >= self.SECONDS:
+            n += 1
+        return len(" ".join(w for w, _ in self.words[:n]))
+
+
+def follows(written, text):
+    """Where the text goes on after what has been written, which may differ from it in a few words."""
+    if not written.strip():
+        return 0
+    if text.startswith(written):
+        return len(written)
+    plain = lambda s: [re.sub(r"\W", "", w.lower()) for w in s.split()]
+    a, b = plain(written), plain(text)
+    last = next((m for m in reversed(SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()) if m.size), None)
+    n = min(len(b), last.b + last.size + len(a) - last.a - last.size) if last else min(len(a), len(b))
+    spots = [m.end() for m in re.finditer(r"\S+", text)]
+    return spots[n - 1] if n else 0
+
+
+def erasable(text):
+    """One Backspace takes one of these characters in every app. Accents and joined emoji differ from app to app."""
+    return all(ord(c) < 0x10000 and not unicodedata.combining(c) and unicodedata.category(c) not in ("Cf", "Mn", "Me") for c in text)
+
+
+class Writer(QObject):
+    """Writes text where the cursor is, by way of the clipboard, and corrects it with Backspace while it still changes.
+
+    It only ever deletes its own text: after a key or click of the user, what was written before stays as it is.
+    """
+
+    done = pyqtSignal(str)  # the text has been written: "", or what went wrong
+
+    def __init__(self, x, touches):
         super().__init__()
-        self.x = x
+        self.x, self.touches = x, touches
         self.clipboard = QGuiApplication.clipboard()
-        self.ours = None
-        self.saved = None
-        self.watch = QTimer(self, interval=50)
-        self.watch.timeout.connect(self._check)
+        self.offers = []  # our clipboard contents while pasting
+        self.saved = None  # what the user had there
+        self.usual_reads = {}  # for each window, how often the clipboard is read for one paste
+        self.held = lambda: False  # is the shortcut being held down?
+        self.busy = False
+        self.keys_timer = QTimer(self, interval=3, timerType=Qt.TimerType.PreciseTimer)
+        self.keys_timer.timeout.connect(self._press)
+        self.poll = QTimer(self, interval=15)
+        self.poll.timeout.connect(self._check)
+        self.restore = QTimer(self, singleShot=True, interval=700)
+        self.restore.timeout.connect(self._put_back)
+        self.process = QProcess(self)
+        self.process.finished.connect(lambda code, _: self._pressed(code == 0))
+        self.process.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._pressed(False))
+        self.begin()
 
-    def paste(self, text, window):
-        # If the last paste has not been cleaned up yet, `saved` still holds what the user had.
-        if self.ours is None or not self.clipboard.ownsClipboard():
-            self.saved = copy_of_clipboard(self.clipboard)
-        self.watch.stop()
-        self.window = window
-        self.keys = paste_keys(self.x.window_classes(window))
-        # The space lets the next dictation follow on.
-        self.ours = Transcript(text + " ")
-        self.clipboard.setMimeData(self.ours)
-        if self.keys == "shift+Insert":  # some of these read the mouse selection instead
-            self.clipboard.setText(text + " ", QClipboard.Mode.Selection)
-        self.tries = 0
-        QTimer.singleShot(80, self._press)
+    def begin(self):
+        """A new recording. Its window is the one in use when the first word is ready."""
+        self.window = 0
+        self.terminal = False
+        self.written = ""  # can be corrected
+        self.kept = ""  # written before the user typed or clicked: stays as it is
+        self.target, self.certain, self.full = "", 0, None
+        self.result = ""  # of a change still under way: it belongs to the last recording
+        self.blocked = ""
+
+    def abandon(self):
+        """Stops here. What has been written stays, and the clipboard is put back."""
+        self.window = 0
+        self.touches.stop()
+        if self.offers:
+            self.restore.start()
+
+    def bind(self):
+        self.window = self.x.active_window()
+        classes = self.x.window_classes(self.window)
+        self.keys, self.terminal = paste_keys(classes), is_terminal(classes)
+        self.touches.start()
+        return bool(self.window)
+
+    def write(self, text, certain):
+        """Writes the text so far. A difference after the first `certain` characters is not corrected yet."""
+        self.target, self.certain = text, certain
+        self._next()
+
+    def finish(self, text):
+        """The final text. With "", takes away what has been written."""
+        self.full = text
+        self.target, self.certain = text and text + " ", len(text) + 2  # the space lets the next dictation follow on
+        self._next()
+
+    @property
+    def unfinished(self):
+        """Is there something the user's typing or clicking kept from being corrected?"""
+        return bool(self.kept) and not (self.full or "").startswith(self.kept)
+
+    def _next(self):
+        if self.busy:
+            return
+        ending = self.full is not None
+        if not self.window:
+            if ending:
+                self._copy("Click where the text should go first. It was copied instead.")
+            return
+        if self.blocked or self.x.active_window() != self.window:
+            if ending:
+                self._copy(self.blocked or "You changed windows, so the text was copied instead. Paste it where you want it.")
+            return
+        if self.touches.others():
+            self._keep()
+        start = follows(self.kept, self.target)
+        target, certain = self.target[start:], self.certain - start
+        same = len(os.path.commonprefix([self.written, target]))
+        extra = self.written[same:]
+        if extra and not ending and same >= certain:
+            return  # these words may still change back
+        if not erasable(extra):
+            self._keep()
+            return self._next()
+        if extra or target[same:]:
+            self._change(len(extra), target[same:], target)
+        elif ending:
+            self._end("")
+
+    def _keep(self):
+        self.kept += self.written
+        self.written = ""
+        self.touches.forget()
+
+    def _change(self, erase, insert, result):
+        self.busy = True
+        self.erase, self.insert, self.result, self.waiting_since = erase, insert, result, None
+        if insert:
+            if not self.offers or not self.clipboard.ownsClipboard():  # else `saved` still has what the user had
+                self.saved = copy_of_clipboard(self.clipboard)
+            self.restore.stop()
+            self.offers = [Transcript(insert)]
+            self.clipboard.setMimeData(self.offers[0])
+            if self.keys == "shift+Insert":  # some of these read the mouse selection instead
+                self.offers.append(Transcript(insert))
+                self.clipboard.setMimeData(self.offers[1], QClipboard.Mode.Selection)
+        QTimer.singleShot(60 if insert else 0, self.keys_timer.start)
 
     def _press(self):
-        # Keys of the shortcut still held down would change the meaning of the paste keys.
-        if self.x.modifiers_down() and self.tries < 60:
-            self.tries += 1
-            QTimer.singleShot(50, self._press)
+        """Presses the next key. Checks before each one that it can only do what it is meant to."""
+        if self.x.active_window() != self.window or self.touches.others():
+            self.keys_timer.stop()
+            self.busy = False
+            return self._next()  # things have changed: think again
+        # With Ctrl, Backspace takes a whole word, perhaps one of the user's.
+        if self.x.modifiers_down():
+            now = time.monotonic()
+            self.waiting_since = self.waiting_since or now
+            if self.held() or now - self.waiting_since > 3:
+                self.x.lift_modifiers()
             return
-        if not self.window or self.x.active_window() != self.window:
-            return self._give_up("You changed windows, so the text was copied instead. Paste it where you want it.")
-        self.pressed_at = time.monotonic()
-        try:
-            subprocess.run(["xdotool", "key", "--clearmodifiers", self.keys], check=True, timeout=5, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            return self._give_up("Couldn't press the paste keys, so the text was copied instead.")
-        self.watch.start()
+        if self.erase:
+            self.touches.expect(1)
+            self.x.press(self.x.keycode("BackSpace"))
+            self.erase -= 1
+            self.written = self.written[:-1]
+            return
+        self.keys_timer.stop()
+        self.pressed_at = self.ended_at = time.monotonic()
+        if not self.insert:
+            return self._pressed(True)
+        self.touches.expect(1)
+        codes = [self.x.keycode({"ctrl": "Control_L", "shift": "Shift_L"}.get(k, k)) for k in self.keys.split("+")]
+        if all(codes):
+            layout = self.x.layout()
+            if layout:
+                self.x.layout(0)
+            self.x.press(*codes)
+            if layout:
+                self.x.layout(layout)
+            self._pressed(True)
+        else:  # the keyboard layout has no V: xdotool puts one there for a moment
+            self.process.start("xdotool", ["key", "--clearmodifiers", self.keys])
+
+    def _pressed(self, ok):
+        self.ended_at = time.monotonic()
+        if ok:
+            self.poll.start()
+        else:
+            self._block("Couldn't press the paste keys, so the text was copied instead.")
 
     def _check(self):
         now = time.monotonic()
-        if not self.clipboard.ownsClipboard():  # the user has copied something else since: leave it alone
-            self.watch.stop()
-            self.ours = self.saved = None
-            return self.done.emit("")
-        by_selection = self.keys == "shift+Insert"
-        if (self.ours.read_at > self.pressed_at or by_selection) and now - self.pressed_at > 0.7:
-            self.watch.stop()
+        read_at = max((o.read_at for o in self.offers), default=0.0)
+        if self.insert and read_at <= self.pressed_at:
+            if not self.clipboard.ownsClipboard():  # the user copied something at that very moment
+                self._block("The text couldn't be written, so it was copied instead.")
+            elif now - self.pressed_at > 3:
+                self._block("This window didn't take the text, so it was copied instead.")
+            return
+        if self.insert:
+            # Browsers read the clipboard many times for one paste, and some insert the text a little later. Changing the
+            # clipboard or pressing keys too early would lose text, so wait longer for a window that is slow to react.
+            reads = sum(o.reads for o in self.offers)
+            usual = self.usual_reads.get(self.window)
+            pause = min(1.5, max(0.12, 2 * (read_at - self.pressed_at))) + (0.25 if usual is None or reads < usual else 0)
+            if now - read_at < pause:
+                return
+            self.usual_reads[self.window] = max(usual or 0, reads)
+        elif now - self.ended_at < 0.04:
+            return
+        self.poll.stop()
+        self.written = self.result
+        self.busy = False
+        self._next()
+
+    def _block(self, why):
+        self.poll.stop()
+        self.blocked = why
+        self.busy = False
+        self._next()
+
+    def _copy(self, why):
+        if self.full:
+            self.restore.stop()
+            self.offers, self.saved = [], None
+            self.clipboard.setText(self.full)
+        self._end(why if self.full else "")
+
+    def _end(self, problem):
+        self.abandon()
+        self.done.emit(problem)
+
+    def _put_back(self):
+        if self.clipboard.ownsClipboard():  # else the user has copied something since: leave it alone
             if self.saved is not None:
                 self.clipboard.setMimeData(self.saved)
             else:
                 self.clipboard.clear()
-            self.ours = self.saved = None
-            self.done.emit("")
-        elif now - self.pressed_at > 3:
-            self._give_up("This window didn't take the text, so it was copied instead.")
+        self.offers, self.saved = [], None
 
-    def _give_up(self, why):
-        self.watch.stop()
-        self.ours = self.saved = None  # the text stays in the clipboard
-        self.done.emit(why)
+    @property
+    def idle(self):
+        return not self.window and not self.busy and not self.offers
 
 
 # ---------------------------------------------------------------- recording and recognition
@@ -460,7 +838,7 @@ class Engine(QObject):
     """The recognizer process."""
 
     ready = pyqtSignal()
-    partial = pyqtSignal(str)
+    partial = pyqtSignal(str, int, str)  # the text so far, how much of it is final, the language
     final = pyqtSignal(str, str)
     failed = pyqtSignal(str)
 
@@ -491,7 +869,7 @@ class Engine(QObject):
                 self.is_ready = True
                 self.ready.emit()
             elif m["type"] == "partial":
-                self.partial.emit(m["text"])
+                self.partial.emit(m["text"], m["fixed"], m["lang"])
             elif m["type"] == "final":
                 self.final.emit(m["text"], m["lang"])
             elif m["type"] == "error":
@@ -558,16 +936,13 @@ class Recorder(QObject):
 # ---------------------------------------------------------------- the window
 
 STYLE = """
-#panel { background: #20242b; border: 1px solid #3a404b; border-radius: 12px; }
+#panel { background: #20242b; border: 1px solid #3a404b; border-radius: 11px; }
 QLabel { color: #e8eaed; font-size: 13px; }
-QPushButton { color: #e8eaed; background: #323844; border: none; border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+#notice { padding: 3px 5px 2px 5px; }
+QPushButton { color: #e8eaed; background: #323844; border: none; border-radius: 8px; font-size: 12px; font-weight: bold; }
 QPushButton:hover { background: #3e4654; }
 QPushButton:disabled { color: #8b919c; }
-#side { min-width: 36px; }
-#record { background: #2f6fde; font-weight: bold; min-width: 78px; }
-#record:hover { background: #4480ea; }
-#record[on="true"] { background: #c8402f; }
-#record[on="true"]:hover { background: #da5443; }
+#logo { background: transparent; min-width: 32px; }
 QMenu { color: #e8eaed; background: #2a2f38; border: 1px solid #3a404b; }
 QMenu::item { padding: 6px 22px; }
 QMenu::item:selected { background: #3e4654; }
@@ -575,46 +950,82 @@ QMenu::item:disabled { color: #8b919c; }
 """
 
 
-class Meter(QWidget):
-    """Shows that the microphone hears something."""
+class Level(QWidget):
+    """Small bars that show the sound the microphone hears."""
+
+    BARS = 7
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(4)
-        self.level = 0.0
+        self.setFixedSize(40, 18)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.clear()
 
-    def show_level(self, level):
-        self.level = max(level, self.level * 0.8) if level else 0.0
+    def clear(self):
+        self.levels = [0.0] * self.BARS
+        self.update()
+
+    def add(self, level):
+        loud = 20 * math.log10(max(level, 1e-4))  # dB: quiet speech is around -40, loud speech around -10
+        self.levels = [*self.levels[1:], max(0.0, min(1.0, (loud + 56) / 44))]
         self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#323844"))
-        p.drawRoundedRect(self.rect(), 2, 2)
-        width = int(self.width() * min(1.0, self.level ** 0.5))
-        if width:
-            p.setBrush(QColor("#4fc17f"))
-            p.drawRoundedRect(0, 0, width, self.height(), 2, 2)
+        p.setBrush(QColor("#4fc17f"))
+        step = self.width() / self.BARS
+        for i, level in enumerate(self.levels):
+            h = max(2.0, level * self.height())
+            p.drawRoundedRect(QRectF(i * step + 1, (self.height() - h) / 2, step - 2.5, h), 1.5, 1.5)
 
 
-def microphone_icon(color):
-    pixmap = QPixmap(64, 64)
+def drawn_icon(paint, size=64):
+    pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     p = QPainter(pixmap)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(color))
-    p.drawRoundedRect(0, 0, 64, 64, 14, 14)
-    p.setBrush(QColor("white"))
-    p.drawRoundedRect(25, 11, 14, 26, 7, 7)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor("white"), 4, cap=Qt.PenCapStyle.RoundCap))
-    p.drawArc(QRectF(18, 16, 28, 28), 180 * 16, 180 * 16)
-    p.drawLine(32, 44, 32, 52)
-    p.drawLine(24, 53, 40, 53)
+    paint(p)
     p.end()
     return QIcon(pixmap)
+
+
+def microphone_icon(color):
+    def paint(p):
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+        p.drawRoundedRect(0, 0, 64, 64, 14, 14)
+        p.setBrush(QColor("white"))
+        p.drawRoundedRect(25, 11, 14, 26, 7, 7)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor("white"), 4, cap=Qt.PenCapStyle.RoundCap))
+        p.drawArc(QRectF(18, 16, 28, 28), 180 * 16, 180 * 16)
+        p.drawLine(32, 44, 32, 52)
+        p.drawLine(24, 53, 40, 53)
+
+    return drawn_icon(paint)
+
+
+def line_icon(kind, color="#e8eaed"):
+    def paint(p):
+        p.setPen(QPen(QColor(color), 6, cap=Qt.PenCapStyle.RoundCap, join=Qt.PenJoinStyle.RoundJoin))
+        if kind == "settings":
+            p.drawEllipse(QRectF(20, 20, 24, 24))
+            p.translate(32, 32)
+            for _ in range(8):
+                p.drawLine(0, -19, 0, -24)
+                p.rotate(45)
+        elif kind == "quit":
+            p.drawArc(QRectF(13, 15, 38, 38), 125 * 16, 290 * 16)
+            p.drawLine(32, 9, 32, 30)
+        elif kind == "finish":
+            p.drawPolyline([QPoint(13, 34), QPoint(26, 47), QPoint(51, 19)])
+        elif kind == "cancel":
+            p.drawLine(17, 17, 47, 47)
+            p.drawLine(47, 17, 17, 47)
+
+    return drawn_icon(paint)
 
 
 class ShortcutButton(QPushButton):
@@ -694,6 +1105,22 @@ class SettingsWindow(QDialog):
         self.result.setMinimumHeight(2 * self.fontMetrics().lineSpacing() + 4)  # room for a longer message
         self.result.setAlignment(Qt.AlignmentFlag.AlignTop)
         box.addWidget(self.result)
+        title = QLabel("<b>Writing style:</b> when is the text written?")
+        box.addWidget(title)
+        styles = QVBoxLayout()
+        styles.setSpacing(2)
+        self.styles = {}
+        for name, (title, about) in STYLES.items():
+            button = self.styles[name] = QRadioButton(title)
+            button.setChecked(name == panel.style_name)
+            button.toggled.connect(lambda on, name=name: on and panel.set_style(name))
+            styles.addWidget(button)
+            about = QLabel(about)
+            about.setIndent(24)
+            about.setStyleSheet("font-size: 11px")
+            styles.addWidget(about)
+            styles.addSpacing(4)
+        box.addLayout(styles)
         self.login = QCheckBox("Start when I log in")
         self.login.setChecked(os.path.exists(AUTOSTART))
         self.login.toggled.connect(self._start_at_login)
@@ -771,7 +1198,7 @@ class WordsWindow(QDialog):
         add.clicked.connect(self._add)
         fields.addWidget(add, 1, 2)
         box.addLayout(fields)
-        say = f"hold {panel.shortcut} and say the word" if panel.shortcut else "click Record and say the word"
+        say = f"hold {panel.shortcut} and say the word" if panel.shortcut else "click the microphone and say the word"
         self.result = QLabel(f"You can also click the first box, {say}.", wordWrap=True)
         self.result.setTextFormat(Qt.TextFormat.PlainText)
         box.addWidget(self.result)
@@ -840,6 +1267,8 @@ class WordsWindow(QDialog):
 
 
 class Panel(QWidget):
+    """The small bar: logo, status, language, settings, quit. While recording, the last two are finish and cancel."""
+
     def __init__(self, settings, shortcut):
         # Never takes the focus, so the cursor stays where the text should go.
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -854,13 +1283,16 @@ class Panel(QWidget):
         self.windows = {}
         self.words = Words(settings)
         self.terminal_style = settings.value("terminal_style", True, type=bool)
-        self.tucked = settings.value("tucked", False, type=bool)  # shown only while in use
+        self.style_name = settings.value("style", "careful")
+        if self.style_name not in STYLES:
+            self.style_name = "careful"
+        self.tucked = settings.value("hide_bar", False, type=bool)  # shown only while in use
+        self.partial = None  # the live text, and how much of it is final
+        self.discarded = self.timed_out = False
+        self.idle_since = 0.0
 
-        self.x = X11()
-        self.paster = Paster(self.x)
-        self.paster.done.connect(self._pasted)
         self.engine = Engine()
-        self.engine.ready.connect(self._show_idle)
+        self.engine.ready.connect(self._ready)
         self.engine.partial.connect(self._partial)
         self.engine.final.connect(self._final)
         self.engine.failed.connect(self._engine_failed)
@@ -873,15 +1305,27 @@ class Panel(QWidget):
         self.limit.timeout.connect(self._time_up)
         self.tuck_timer = QTimer(self, singleShot=True, interval=4000)
         self.tuck_timer.timeout.connect(self._tuck)
+        self.notice_timer = QTimer(self, singleShot=True)
+        self.notice_timer.timeout.connect(lambda: self.say(""))
+        self.tick = QTimer(self, interval=100)
+        self.tick.timeout.connect(self._tick)
         self._build()
 
         self.hotkey = Hotkey()
         self.hotkey.pressed.connect(self._key_down)
         self.hotkey.released.connect(self._key_up)
+        self.touches = Touches(self.hotkey)
+        self.writer = Writer(X11(), self.touches)
+        self.writer.held = lambda: self.hotkey.down_at is not None
+        self.writer.done.connect(self._written)
         problem = self.hotkey.set(shortcut)
         self.shortcut = None if problem else shortcut
-        self.notice = f"Can't use {shortcut}: {problem}. Choose another in ⋮ Settings." if problem else ""
-        self.say(LOADING)
+        self._show_shortcut()
+        if problem:
+            self.say(f"Can't use {shortcut}: {problem}. Choose another in Settings.", 0)
+        elif not settings.value("welcomed", False, type=bool):
+            self.say(f"Hold {shortcut} while you speak. Or tap it to start, and tap it again to finish.", 12)
+            settings.setValue("welcomed", True)
         self.engine.start()
 
     def _build(self):
@@ -889,51 +1333,68 @@ class Panel(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(panel)
-        self.record = QPushButton("● Record", objectName="record")
-        self.record.clicked.connect(self.toggle)
-        self.message = QLabel(wordWrap=True)
-        self.message.setTextFormat(Qt.TextFormat.PlainText)
-        self.message.setFixedSize(300, 38)
+        outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        self.notice = QLabel(wordWrap=True, objectName="notice")
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.notice.hide()
+        self.logos = {on: microphone_icon("#c8402f" if on else "#2f6fde") for on in (False, True)}
+        self.logo = QPushButton(objectName="logo")
+        self.logo.setIcon(self.logos[False])
+        self.logo.setIconSize(QSize(28, 28))
+        self.logo.clicked.connect(self.toggle)
+        self.status = QLabel(LOADING)
+        self.level = Level()
+        self.level.hide()
+        middle = QWidget()
+        middle.setFixedWidth(112)
+        inside = QHBoxLayout(middle)
+        inside.setContentsMargins(2, 0, 0, 0)
+        inside.setSpacing(4)
+        inside.addWidget(self.status, 1)
+        inside.addWidget(self.level)
         self.language = QPushButton()
+        self.language.setFixedWidth(54)
         self.language.setToolTip("Language: click to change")
         self.language.clicked.connect(self._next_language)
-        self.side = QPushButton(objectName="side")  # Copy, or ✕ while recording
-        self.side.clicked.connect(self._side)
-        keep = self.side.sizePolicy()
-        keep.setRetainSizeWhenHidden(True)
-        self.side.setSizePolicy(keep)
+        self.left, self.right = QPushButton(), QPushButton()  # settings and quit, or finish and cancel
+        self.left.clicked.connect(self._left)
+        self.right.clicked.connect(self._right)
+        self.icons = {kind: line_icon(kind) for kind in ("settings", "quit", "finish", "cancel")}
+        for b in (self.left, self.right):
+            b.setIconSize(QSize(18, 18))
+            b.setFixedWidth(34)
+        for b in (self.logo, self.language, self.left, self.right):
+            b.setFixedHeight(30)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.menu = QMenu(self)
         self.menu.aboutToShow.connect(self._fill_menu)
-        self.more = QPushButton("⋮")
-        self.more.setToolTip("Recent texts, settings and more")
-        self.more.clicked.connect(self._open_menu)
-        for b in (self.record, self.side, self.language, self.more):
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.meter = Meter()
         row = QHBoxLayout()
-        row.setSpacing(8)
-        for w in (self.record, self.message, self.side, self.language, self.more):
+        row.setSpacing(6)
+        for w in (self.logo, middle, self.language, self.left, self.right):
             row.addWidget(w)
         column = QVBoxLayout(panel)
-        column.setContentsMargins(10, 8, 10, 8)
+        column.setContentsMargins(6, 5, 6, 5)
+        column.setSpacing(4)
+        column.addWidget(self.notice)
         column.addLayout(row)
-        column.addWidget(self.meter)
         self.setStyleSheet(STYLE)
         lang = self.settings.value("language", "auto")
         self._set_language(lang if lang in LANGUAGES else "auto")
-        self.icons = {False: microphone_icon("#2f6fde"), True: microphone_icon("#c8402f")}
-        self.tray = QSystemTrayIcon(self.icons[False], self)
+        self.tray = QSystemTrayIcon(self.logos[False], self)
         self.tray.setToolTip("Voice Typing: click to show or hide the bar")
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._tray_clicked)
         self.tray.show()
-        self._show_side()
-        self.adjustSize()
+        self._show_buttons()
+        self.layout().activate()
+        self.notice.setFixedWidth(self.width() - 14)
         self._place()
 
-    def _place(self):
+    # ---- the window
+
+    def _place(self, spot=None):
         area = self.screen().availableGeometry()
-        spot = self.settings.value("position")
+        spot = spot or self.settings.value("position")
         if not isinstance(spot, QPoint):
             spot = QPoint(area.center().x() - self.width() // 2, area.bottom() - self.height() - 24)
         # Always on the screen, whatever its size was last time.
@@ -944,25 +1405,30 @@ class Panel(QWidget):
         if e.button() == Qt.MouseButton.LeftButton:
             self.windowHandle().startSystemMove()
 
-    def say(self, text):
-        self.message.setText(text)
-        self.message.setToolTip(text)
+    def say(self, text, seconds=7):
+        """Shows a message in the bar for a while; 0 seconds: until the next one. The bar grows away from the screen's edge."""
+        self.notice_timer.stop()
+        if text and seconds:
+            self.notice_timer.start(seconds * 1000)
+        self.notice.setText(text)
+        if self.notice.isHidden() == bool(text) or text:
+            low = self.geometry().center().y() > self.screen().availableGeometry().center().y()
+            bottom = self.y() + self.height()
+            self.notice.setVisible(bool(text))
+            if text:
+                self.notice.setFixedHeight(self.notice.heightForWidth(self.notice.width()))
+            self.notice.parentWidget().layout().activate()
+            self.layout().activate()
+            if low:
+                self._place(QPoint(self.x(), bottom - self.height()))
         self._show_while_needed()
-
-    def show_text(self, text):
-        box = self.message.contentsRect()
-        metrics = self.message.fontMetrics()
-        flags = int(Qt.TextFlag.TextWordWrap)
-        self.say(last_words(text, lambda t: metrics.boundingRect(0, 0, box.width(), 1000, flags, t).height() <= box.height()))
-
-    # ---- showing only while in use
 
     def set_tucked(self, on):
         if on != self.tucked:
             self.tucked = on
-            self.settings.setValue("tucked", on)
+            self.settings.setValue("hide_bar", on)
             if on:
-                self.say("The bar now shows only while you record. Click its icon in your panel to bring it back.")
+                self.say("The bar now shows only while you record. Click its icon in your panel to bring it back.", 4)
             else:
                 self.appear()
 
@@ -987,7 +1453,7 @@ class Panel(QWidget):
     def _tray_clicked(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
             if self.isVisible():
-                self.settings.setValue("tucked", True)
+                self.settings.setValue("hide_bar", True)
                 self.tucked = True
                 if self.state == "idle":
                     self.hide()
@@ -1007,31 +1473,48 @@ class Panel(QWidget):
         if self.state == "recording":
             self.say("The new language is used from the next recording.")
 
+    def set_style(self, name):
+        self.style_name = name
+        self.settings.setValue("style", name)
+
+    def set_terminal_style(self, on):
+        self.terminal_style = on
+        self.settings.setValue("terminal_style", on)
+
     def _fill_menu(self):
         self.menu.clear()
-        group = QActionGroup(self.menu)
-        for lang, name in LANGUAGES.items():
-            a = QAction(name if lang != "auto" else "Detect the language", self.menu, checkable=True, checked=lang == self.lang)
-            a.triggered.connect(lambda _, lang=lang: self._set_language(lang))
+        styles = self.menu.addMenu("Writing style")
+        group = QActionGroup(styles)
+        for name, (title, _) in STYLES.items():
+            a = QAction(title, styles, checkable=True, checked=name == self.style_name)
+            a.triggered.connect(lambda _, name=name: self.set_style(name))
             group.addAction(a)
-            self.menu.addAction(a)
-        self.menu.addSeparator()
+            styles.addAction(a)
         recent = self.menu.addMenu("Copy a recent text")
         recent.setEnabled(bool(self.recent))
         for text in self.recent:
             short = text if len(text) <= 50 else text[:50].rsplit(" ", 1)[0] + "…"
             recent.addAction(short.replace("&", "&&"), lambda text=text: self.copy(text))
         self.menu.addAction("My words…", self.open_words)
-        a = self.menu.addAction("Show the bar only while I record", lambda: self.set_tucked(not self.tucked))
-        a.setCheckable(True)
-        a.setChecked(self.tucked)
         self.menu.addAction("Settings…", self.open_settings)
         self.menu.addSeparator()
         self.menu.addAction("Quit", QApplication.quit)
 
-    def _open_menu(self):
-        self._fill_menu()  # for its height
-        self.menu.popup(self.more.mapToGlobal(QPoint(0, -self.menu.sizeHint().height())))
+    def _left(self):
+        if self.state == "recording":
+            self._stop()
+        elif self.state == "idle":
+            self._fill_menu()  # for its height
+            height = self.menu.sizeHint().height()
+            above = self.left.mapToGlobal(QPoint(0, -height))
+            fits = above.y() >= self.screen().availableGeometry().top()
+            self.menu.popup(above if fits else self.left.mapToGlobal(QPoint(0, self.left.height())))
+
+    def _right(self):
+        if self.state == "recording":
+            self.discard()
+        elif time.monotonic() - self.idle_since > 1:  # not when a click on cancel comes just too late
+            QApplication.quit()
 
     def _open(self, kind):
         window = self.windows.get(kind)
@@ -1047,59 +1530,56 @@ class Panel(QWidget):
     def open_words(self):
         self._open(WordsWindow)
 
-    def set_terminal_style(self, on):
-        self.terminal_style = on
-        self.settings.setValue("terminal_style", on)
-
     def change_shortcut(self, shortcut):
         """Returns why it can't be used, or None."""
         problem = self.hotkey.set(shortcut)
         if not problem:
             self.shortcut = shortcut
             self.settings.setValue("shortcut", shortcut)
-            self.notice = ""
-            if self.state == "idle":
-                self.say(self._hint())
+            self._show_shortcut()
+            self.say("")
         return problem
+
+    def _show_shortcut(self):
+        how = f" Or hold {self.shortcut} while you speak." if self.shortcut else ""
+        self.logo.setToolTip(f"Click to start and to finish.{how}")
 
     def copy(self, text):
         QGuiApplication.clipboard().setText(text)
-        if self.state == "idle":
-            self.say("Copied. Paste it where you want it.")
+        self.say("Copied. Paste it where you want it.", 4)
 
-    def _side(self):
-        if self.state == "recording":
-            self.discard()
-        elif self.recent:
-            self.copy(self.recent[0])
-
-    def _show_side(self):
+    def _show_buttons(self):
         recording = self.state == "recording"
-        self.side.setText("✕" if recording else "Copy")
-        self.side.setToolTip("Throw this recording away" if recording else "Copy the last text")
-        self.side.setVisible(recording or (self.state == "idle" and bool(self.recent)))
+        for button, idle, busy in ((self.left, ("settings", "Settings, my words and recent texts"), ("finish", "Finish")),
+                                   (self.right, ("quit", "Quit"), ("cancel", "Cancel: throw this recording away"))):
+            icon, tip = busy if recording else idle
+            button.setIcon(self.icons[icon])
+            button.setToolTip(tip)
+            button.setEnabled(self.state != "finishing")
+        self.logo.setEnabled(self.state != "finishing")
+        self.level.setVisible(recording)
 
     def _set_state(self, state):
         self.state = state
-        self.record.setText({"idle": "● Record", "recording": "■ Stop", "finishing": "…"}[state])
-        self.record.setEnabled(state != "finishing")
-        self.record.setProperty("on", state == "recording")
-        self.record.style().polish(self.record)
-        self.tray.setIcon(self.icons[state == "recording"])
-        self._show_side()
+        self.logo.setIcon(self.logos[state == "recording"])
+        self.tray.setIcon(self.logos[state == "recording"])
+        self._show_buttons()
         if state != "recording":
             self.silence.stop()
             self.limit.stop()
-            self.meter.show_level(0)
+            self.level.clear()
+        if state == "finishing":
+            self.status.setText("Writing…")
+        elif state == "idle":
+            self.tick.stop()
+            self.idle_since = time.monotonic()
+            self.status.setText("Ready" if self.engine.is_ready else LOADING)
+            self.language.setText(LANGUAGES[self.lang])
+        self._show_while_needed()
 
-    def _show_idle(self):
-        if self.state == "idle" and self.message.text() == LOADING:  # not over a problem shown since
-            self.say(self.notice or self._hint())
-
-    def _hint(self):
-        if not self.shortcut:
-            return "Ready. Click Record and speak."
-        return f"Tap {self.shortcut} and speak, then tap it again. Or hold it while you speak."
+    def _ready(self):
+        if self.state == "idle":
+            self.status.setText("Ready")
 
     def _key_down(self):
         self.holding = self.state == "idle"
@@ -1118,20 +1598,26 @@ class Panel(QWidget):
 
     def _start(self):
         self.engine.start()  # does nothing if it is running
-        self.notice = ""
+        self.say("")
         self.peak = 0.0
         self.heard = 0
         self.discarded = self.timed_out = False
+        self.partial = None
+        self.stable = Stable()
+        self.mode = self.style_name if self.touches.available else "end"
+        self.writer.begin()
         self.engine.send(b"S", self.lang.encode())
         self.recorder.start()
         self._set_state("recording")
-        self.say("Starting…")
+        self.status.setText("Starting…")
         self.silence.start()
         self.limit.start()
+        self.tick.start()
 
     def _stop(self):
-        # The text belongs to the window in use now, unless another one is when it is ready.
-        self.window = self.x.active_window()
+        # Without live text, or with no word written yet, the text belongs to the window in use now.
+        if not self.writer.window and not self.discarded:
+            self.writer.bind()
         self._set_state("finishing")
         self.recorder.stop()
 
@@ -1147,19 +1633,23 @@ class Panel(QWidget):
     # ---- what happens during a recording
 
     def _audio(self, data):
-        if not self.heard and self.state == "recording":
-            self.say("Speak now…")
         self.heard += len(data) // 2
         samples = array.array("h", data)
         level = max(max(samples), -min(samples)) / 32768
         self.peak = max(self.peak, level)
         if self.state == "recording":
-            self.meter.show_level(level)
+            self.level.add(level)
         self.engine.send(b"A", data)
+
+    def _tick(self):
+        if self.state == "recording" and self.heard:
+            seconds = self.heard // SAMPLE_RATE
+            self.status.setText(f"● {seconds // 60}:{seconds % 60:02}")
+        self._write_live()
 
     def _check_sound(self):
         if self.peak < 0.002:
-            self.say("No sound from the microphone. Is it connected and not muted?")
+            self.say(NO_SOUND, 0)
 
     def _recorder_stopped(self, problem):
         if self.state == "idle":
@@ -1167,54 +1657,89 @@ class Panel(QWidget):
         self._set_state("finishing")
         if problem or self.discarded:
             self.engine.send(b"X")
-            self._set_state("idle")
-            self.say(problem or "Recording discarded.")
+            if self.discarded:
+                self.writer.finish("")
+            else:
+                self._give_up(problem)
         else:
             self.engine.send(b"E")
 
-    def _partial(self, text):
+    def _partial(self, text, fixed, lang):
         if self.state != "idle" and text:
-            self.show_text(self.words.fix(text))
+            self.partial = text, fixed
+            self.stable.update(text, time.monotonic())
+            if self.lang == "auto":
+                self.language.setText(LANGUAGES.get(lang, lang))
+            self._write_live()
+
+    def _styled(self, text, fixed=None, end=None):
+        """The text as it should be written, up to `end`. Only the first `fixed` characters are sure not to change."""
+        if self.terminal_style and self.writer.terminal:
+            text = as_command(text, fixed)
+        return self.words.fix(text, end)  # last, so that these stay exactly as the user wrote them
+
+    def _write_live(self):
+        if self.mode == "end" or not self.partial or self.discarded or self.writer.full is not None:
+            return
+        text, fixed = self.partial
+        if self.mode == "fast":
+            end = len(text) if fixed >= len(text) else len(text.rstrip(".…"))  # a full stop often turns out to be none
+        else:
+            end = max(fixed, self.stable.length(time.monotonic()))
+        if not end or not (self.writer.window or self.writer.bind()):
+            return
+        wanted = self._styled(text, fixed, end)
+        self.writer.write(wanted, len(wanted) + 1 if self.mode == "fast" else len(self._styled(text, fixed, fixed)))
 
     def _final(self, text, _lang):
-        if self.state != "finishing":
+        if self.state != "finishing" or self.discarded:
             return
         if not text:
-            self._set_state("idle")
-            silent = self.peak < 0.002
-            self.say("No sound from the microphone. Is it connected and not muted?" if silent else "No speech heard.")
+            self.writer.finish("")
+            self.say(NO_SOUND if self.peak < 0.002 else "No speech heard.")
             return
-        if self.terminal_style and not self.timed_out and is_terminal(self.x.window_classes(self.window)):
-            text = as_command(text)
-        text = self.words.fix(text)  # last, so that these stay exactly as the user wrote them
+        text = self._styled(text)
         self.recent = [text, *(t for t in self.recent if t != text)][:RECENT]
-        self.show_text(text)
-        if self.timed_out:
-            self._set_state("idle")
+        if self.timed_out and self.mode == "end":
+            self._give_up(f"Stopped after {MAX_SECONDS // 60} minutes. The text was copied: paste it where you want it.")
             QGuiApplication.clipboard().setText(text)
-            self.say(f"Stopped after {MAX_SECONDS // 60} minutes. The text was copied: paste it where you want it.")
             return
-        self.paster.paste(text, self.window)
-        self._set_state("idle")
-        self._show_while_needed()
+        self.writer.finish(text)
 
-    def _pasted(self, problem):
-        if problem and self.state == "idle":
-            self.say(problem)
+    def _written(self, problem):
+        if self.state != "finishing":
+            return
+        self._set_state("idle")
+        if problem:
+            self.say(problem, 10)
+        elif self.discarded:
+            self.say("Cancelled. The text from before you typed or clicked was left." if self.writer.kept else "Cancelled.", 4)
+        elif self.writer.unfinished:
+            self.say("You typed or clicked while speaking, so some words were not corrected. The correct text is in ⚙ > Copy a "
+                     "recent text.", 10)
+        elif self.timed_out:
+            self.say(f"Stopped after {MAX_SECONDS // 60} minutes.")
+
+    def _give_up(self, why):
+        """What has been written stays."""
+        self.writer.abandon()
+        self._set_state("idle")
+        self.say(why, 10)
 
     def _engine_failed(self, why):
         if self.state == "recording":
             self.discarded = True
             self.recorder.stop()
-        self._set_state("idle")
-        self.say(why)
+        self._give_up(why)
+        self.status.setText("Stopped")
 
     def can_restart(self):
         busy = self.menu.isVisible() or any(w.isVisible() for w in self.windows.values())
-        return self.state == "idle" and self.paster.ours is None and not busy
+        return self.state == "idle" and self.writer.idle and not busy
 
     def shutdown(self):
         self.tray.hide()
+        self.say("")
         self.settings.setValue("position", self.pos())
         self.settings.sync()
         for p in (self.recorder.process, self.engine.process):
