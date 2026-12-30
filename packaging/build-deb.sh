@@ -2,7 +2,7 @@
 # Builds voice-typing_<version>_amd64.deb from the compiled engine, the app and the models.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
-version=0.4.0
+version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/voice_typing.py)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root="$work/root"

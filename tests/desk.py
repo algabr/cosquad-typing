@@ -226,8 +226,10 @@ class Desk:
         time.sleep(0.5)
 
     def menu(self, up):
-        """Opens the bar's menu and chooses an entry, counted from the bottom."""
-        self.button("left")
+        """Opens the bar's menu with a right click and chooses an entry, counted from the bottom."""
+        x, y, _, _ = self.geometry(self.bar)
+        self.x("mousemove", str(x + 90), str(y + 20), "click", "3")
+        time.sleep(0.5)
         self.x("key", *["Up"] * up, "Return")
 
     def close(self):
@@ -240,7 +242,11 @@ class Desk:
             except sp.TimeoutExpired:
                 p.kill()
         os.kill(self.bus, signal.SIGTERM)
-        shutil.rmtree(self.home, ignore_errors=True)
+        for _ in range(20):  # programs that are just ending may still write there
+            shutil.rmtree(self.home, ignore_errors=True)
+            if not os.path.exists(self.home):
+                break
+            time.sleep(0.2)
 
 
 if __name__ == "__main__":

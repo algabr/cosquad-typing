@@ -12,11 +12,15 @@ on this computer. Recordings are never saved, and the microphone is open only wh
 4. The text appears at your cursor. Enter is never pressed for you.
 
 The bar: **microphone** (red while recording) | **status** | **language** | **settings** | **quit**. While you record, the last
-two are **finish** (✓) and **cancel** (✕), which takes the text away again. Drag the bar to move it.
+two are **finish** (✓) and **cancel** (✕), which takes the text away again. Drag the bar to move it. Right-click it for a
+quick menu.
+
+The settings have four pages: **General** (shortcut, language, start at login, hide the bar), **Writing style**, **My words** and
+**Recent texts**.
 
 ### Writing styles
 
-Choose one in the settings menu:
+Choose one in the settings; the page shows an example of each:
 
 | Style | When the text is written | Good to know |
 |---|---|---|
@@ -25,19 +29,19 @@ Choose one in the settings menu:
 | **When I finish** | In one go at the end | Nothing is ever deleted |
 
 The final text is the same in all three. The app corrects with Backspace, and only text it has just written: if you type or
-click while you speak, everything before that stays as it is, and you can copy the correct text from the settings menu.
+click while you speak, everything before that stays as it is, and you can copy the correct text from **Recent texts**.
 **If you change windows** before the text is complete, it stops writing there and copies the whole text instead.
 
 ### More
 
-- **My words** (settings menu): correct what it often gets wrong. Give the words it writes and the words you want, such as
+- **My words:** correct what it often gets wrong. Give the words it writes and the words you want, such as
   `engine x` and `nginx`. Select the wrong words in your last text, type them, or click the first box and say them.
   Capital letters and Arabic spellings such as ا/أ and ه/ة don't matter in the first box; the second is used exactly.
-- **Terminal style:** in a terminal, one sentence is written like a command: `list all files`, not `List all files.`
-  Several sentences are left as they are. VS Code isn't included, since its editor and terminal look the same from
-  outside. Turn it off in Settings.
-- **Settings:** choose another shortcut by pressing it, start the app when you log in, or show the bar only while you record.
-- **Copy a recent text** has the last 10; they are forgotten when you quit.
+- **Write commands in terminals** (page Writing style): one sentence is written like a command: `list all files`, not
+  `List all files.` Several sentences are left as they are. VS Code isn't included, since its editor and terminal look the
+  same from outside.
+- **Shortcut:** click **Change** and press the new keys.
+- **Recent texts** has the last 10, to copy again; they are forgotten when you quit.
 - **The icon in your panel** shows or hides the bar.
 - **Language:** AUTO, EN (English) or AR (Arabic). AUTO needs about 3 seconds of speech to be reliable, so choose the language
   for short phrases. Each recording is in one language.
@@ -49,7 +53,7 @@ Check numbers, times and names before you send: they are the most common mistake
 
 ## Install, update and remove
 
-    sudo apt install ./voice-typing_0.4.0_amd64.deb
+    sudo apt install ./voice-typing_0.5.0_amd64.deb
     sudo apt remove voice-typing
 
 From 0.2.0 on, the app restarts itself a few seconds after an update.

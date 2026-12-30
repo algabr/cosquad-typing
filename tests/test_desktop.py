@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Tries the app on private desktops, three at a time: test_desktop.py [name...]
+"""Tries the app on private desktops, three (or JOBS=n) at a time: test_desktop.py [name...]
 
 Needs Xvfb, Xephyr, xfwm4, xfce4-panel, xfce4-clipman, qterminal, firefox, chromium, xclip, imagemagick and pipewire with wireplumber; also tries xterm if it is there.
 APP=<folder of voice_typing.py> tests another copy, such as an unpacked package.
@@ -8,7 +8,9 @@ APP=<folder of voice_typing.py> tests another copy, such as an unpacked package.
 import http.server
 import json
 import os
+import random
 import shutil
+import signal
 import subprocess as sp
 import sys
 import threading
@@ -87,7 +89,28 @@ PAGE = """<meta charset=utf-8><title>page:</title><style>*{font-size:18px}#a,#b{
 <script>setInterval(() => fetch("/", {method: "POST", body: JSON.stringify([a.value, b.innerText])}), 300)</script>"""
 
 
-def browser(program, style):
+def slowed_down(process, on):
+    """Lets a program and its children run only a fifth of the time, as on a very busy computer, while on[0] is true."""
+    chance = random.Random(os.getpid())
+    while on[0]:
+        pids = [process.pid]
+        for pid in pids:
+            try:
+                for thread in os.listdir(f"/proc/{pid}/task"):
+                    with open(f"/proc/{pid}/task/{thread}/children") as f:
+                        pids += map(int, f.read().split())
+            except OSError:
+                pass  # it has just ended
+        for what, seconds in ((signal.SIGSTOP, chance.uniform(0.08, 0.42)), (signal.SIGCONT, 0.06)):
+            for pid in pids:
+                try:
+                    os.kill(pid, what)
+                except OSError:
+                    pass
+            time.sleep(seconds)
+
+
+def browser(program, style, slow=False):
     def test(n):
         page = ["", ""]
 
@@ -112,22 +135,36 @@ def browser(program, style):
         os.makedirs(d.home + "/profile")
         options = {"firefox": ["--no-remote", "--profile", d.home + "/profile"],
                    "chromium": ["--no-first-run", "--user-data-dir=" + d.home + "/profile", "--password-store=basic"]}[program]
-        d.start(program, *options, f"http://127.0.0.1:{server.server_port}/")
+        process = d.start(program, *options, f"http://127.0.0.1:{server.server_port}/")
         w = d.window("--name", "^page:", seconds=50)
         d.activate(w)
         time.sleep(2.5)
         x, y, _, h = d.geometry(w)
-        for i, (place, clips) in enumerate(((0.3, ["en.wav"]), (0.5, ["ar.wav", "en.wav"]))):
-            d.x("mousemove", str(x + 200), str(int(y + h * place)), "click", "1")
-            time.sleep(0.4)
-            wanted = ""
-            for clip in clips:
-                r = d.dictate(clip, hold=clip == "en.wav")
-                wanted += r["text"] + " "
+        on = [slow]
+        threading.Thread(target=slowed_down, args=(process, on)).start()
+        try:
+            return write_in_page(d, page, x, y, h, slow)
+        finally:
+            on[0] = False
             time.sleep(0.6)
-            same(["the text box", "the rich text box"][i], page[i].replace("\u00a0", " ").strip(), wanted.strip())
-        assert wanted[-2] == ".", "outside terminals sentences stay whole"
     return test
+
+
+def write_in_page(d, page, x, y, h, slow):
+    for i, (place, clips) in enumerate(((0.3, ["en.wav"]), (0.5, ["ar.wav", "en.wav"]))):
+        d.x("mousemove", str(x + 200), str(int(y + h * place)), "click", "1")
+        time.sleep(1.5 if slow else 0.4)
+        wanted = ""
+        for clip in clips:
+            r = d.dictate(clip, hold=clip == "en.wav")
+            if slow and r["problem"]:  # it may give up, but then the text is copied and the text from before is still there
+                same("the clipboard", d.clipboard(), r["text"])
+                assert page[i].replace("\u00a0", " ").strip().startswith(wanted.strip()), f"{page[i]!r}, before: {wanted!r}"
+                return "gave up safely: " + r["problem"]
+            wanted += r["text"] + " "
+        until(lambda: page[i].replace("\u00a0", " ").strip() == wanted.strip(), 5 if slow else 1)
+        same(["the text box", "the rich text box"][i], page[i].replace("\u00a0", " ").strip(), wanted.strip())
+    assert wanted[-2] == ".", "outside terminals sentences stay whole"
 
 
 def layouts(n):
@@ -244,12 +281,15 @@ def stop_while_deleting(n):
 # ---------------------------------------------------------------- settings
 
 
+SETTINGS = "^Voice Typing settings$"
+
+
 def settings(n):
+    """Everything by keyboard: Tab goes to the next control, the arrows choose a page, a language or a style."""
     d = Desk(n, "careful")
     t = d.terminal()
-    title = "^Voice Typing settings$"
-    d.menu(2)
-    d.window("--name", title)
+    d.button("left")
+    d.window("--name", SETTINGS)
     time.sleep(0.4)
     press = lambda *keys: (d.x("key", *keys), time.sleep(0.3))
     press("Tab", "space")
@@ -259,23 +299,30 @@ def settings(n):
     press("space")
     d.keys.tap("Escape")
     time.sleep(0.3)
-    assert d.visible(title), "Esc closed the settings"
+    assert d.visible(SETTINGS), "Esc closed the settings"
     press("space")
     d.keys.tap("F9")
     time.sleep(0.3)
     assert "shortcut=F9" in d.conf(), d.conf()
-    press("Tab", "Down")
-    assert "style=fast" in d.conf(), d.conf()
-    press("Down")
-    assert "style=end" in d.conf(), d.conf()
+    press("Tab", "Right")
+    assert "language=en" in d.conf(), d.conf()
     login = d.home + "/.config/autostart/voice-typing.desktop"
     press("Tab", "space")
     assert os.path.exists(login), "start at login"
     press("space")
     assert not os.path.exists(login), "start at login, off"
     press("Tab", "space")
+    assert "hide_bar=true" in d.conf(), d.conf()
+    press(*["shift+Tab"] * 4, "Down", "Tab", "Down")
+    assert "style=fast" in d.conf(), d.conf()
+    press("Down")
+    assert "style=end" in d.conf(), d.conf()
+    press("Tab", "space")
+    assert "terminal_style=false" in d.conf(), d.conf()
+    press("space")
     d.x("mousemove", "300", "300")
     press("Escape")
+    assert not d.visible(SETTINGS), "Esc doesn't close the settings"
     d.activate(t)
     assert until(lambda: not d.visible("^Voice Typing$"), 8), "the bar isn't hidden"
     n = len(d.events())
@@ -298,13 +345,40 @@ def settings(n):
     assert d.visible("^Voice Typing$"), "a second start doesn't bring the bar back"
 
 
+def settings_by_mouse(n):
+    d = Desk(n, "careful")
+    d.terminal()
+    d.button("left")
+    w = d.window("--name", SETTINGS)
+    time.sleep(0.6)
+    frame = [int(v) for v in d.run("xprop", "-id", w, "_NET_FRAME_EXTENTS").split("=")[1].split(",")]
+    assert frame, "no window frame"
+    info = d.run("xwininfo", "-id", w)
+    left, top = (int(next(line for line in info.split("\n") if f"Absolute upper-left {a}" in line).split()[-1]) for a in "XY")
+    click = lambda x, y: (d.x("mousemove", str(left + x), str(top + y), "click", "1"), time.sleep(0.4))
+    click(675, 245)
+    assert "language=ar" in d.conf(), d.conf()
+    click(80, 132)
+    click(480, 260)  # anywhere on the card
+    assert "style=fast" in d.conf(), d.conf()
+    click(480, 456)  # anywhere on the row
+    assert "terminal_style=false" in d.conf(), d.conf()
+    d.button("language")
+    assert "language=auto" in d.conf(), d.conf()
+    d.button("left")
+    assert until(lambda: not d.visible(SETTINGS), 3), "a second click on the button doesn't close the settings"
+    r = d.dictate("en.wav")
+    assert r["live"] and r["text"][0].isupper(), r
+    same("the line", d.enter(), r["text"] + " ")
+
+
 def my_words(n):
     d = Desk(n, "fast", "language=en\n")
     t = d.terminal()
     d.dictate("en.wav")
     d.enter()
     d.menu(3)
-    d.window("--name", "my words$")
+    d.window("--name", SETTINGS)
     time.sleep(0.5)
     d.x("type", "Cabbage  juice.")
     d.x("key", "Return")
@@ -335,20 +409,31 @@ def recent_and_panel(n):
     d.activate(t)
     r = d.dictate("en.wav")
     d.enter()
-    d.button("left")
-    d.x("key", "Up", "Up", "Up", "Up", "Right", "Return")
+    d.menu(4)  # opens the list of recent texts
+    d.x("key", "Return")
     time.sleep(0.4)
-    same("copied", d.clipboard(), r["text"])
+    same("copied from the menu", d.clipboard(), r["text"])
+    d.copy("old")
+    d.button("left")
+    d.window("--name", SETTINGS)
+    time.sleep(0.4)
+    d.x("key", "Tab", "shift+Tab", "Down", "Down", "Down", "Tab", "space")
+    time.sleep(0.4)
+    same("copied from the settings", d.clipboard(), r["text"])
+    d.x("key", "Escape")
+    time.sleep(0.4)
 
     def icon():
-        """Where the panel shows the icon: the middle of its blue."""
+        """Where the panel shows the icon: the middle of the last blue. An open window has a blue icon there too, more to the left."""
         row = sp.run(["import", "-window", "root", "-crop", "1100x1+0+7", "-depth", "8", "rgb:-"], env=d.env, capture_output=True).stdout
         blue = [x for x in range(len(row) // 3) if row[3 * x:3 * x + 3] == bytes((0x2F, 0x6F, 0xDE))]
+        blue = [x for x in blue if x > blue[-1] - 20]
         return blue and str(sum(blue) // len(blue))
 
     for wanted in (False, True):
         d.x("mousemove", until(icon, 8) or "0", "14", "click", "1")
-        time.sleep(0.9)
+        until(lambda: d.visible("^Voice Typing$") == wanted, 5)
+        time.sleep(1.5)  # or the next click makes a double click
         same("the bar after a click on its icon", d.visible("^Voice Typing$"), wanted)
     same("the window in use", d.x("getactivewindow"), t)
 
@@ -451,11 +536,12 @@ def update(n):
 
 
 TESTS = {
-    "several-sentences": several_sentences, "layouts": layouts, "settings": settings,
+    "several-sentences": several_sentences, "layouts": layouts, "settings": settings, "settings-by-mouse": settings_by_mouse,
     "terminal-careful": terminal("careful"), "terminal-fast": terminal("fast"), "terminal-end": terminal("end"),
     "firefox-fast": browser("firefox", "fast"), "firefox-careful": browser("firefox", "careful"),
     "chromium-fast": browser("chromium", "fast"), "chromium-careful": browser("chromium", "careful"),
-    "bash-prompt": bash_prompt, "xterm": xterm, "real-keyboard": real_keyboard, "typing-and-clicking": typing_and_clicking,
+    "chromium-slow": browser("chromium", "fast", slow=True), "firefox-slow": browser("firefox", "fast", slow=True),
+    "chromium-slow-careful": browser("chromium", "careful", slow=True), "bash-prompt": bash_prompt, "xterm": xterm, "real-keyboard": real_keyboard, "typing-and-clicking": typing_and_clicking,
     "changing-windows": changing_windows, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
     "my-words": my_words, "recent-and-panel": recent_and_panel, "silence": silence, "no-microphone": no_microphone,
     "shortcut-taken": shortcut_taken, "engine-crash": engine_crash, "update": update,
@@ -463,14 +549,20 @@ TESTS = {
 
 
 def single(name, number):
+    failed = False
     try:
         print(TESTS[name](number) or "")
         return 0
     except AssertionError as e:
+        failed = True
         print("\n   ", e)
         return 1
     finally:
         for desk in Desk.all:
+            if failed:
+                events = desk.events()[-25:]
+                for e in events:
+                    print(f"      {e[0] - events[0][0]:6.2f}", *(repr(v)[:110] for v in e[1:]))
             log = desk.home + "/python3.log"
             if os.path.exists(log):
                 errors = [line for line in open(log) if "Error" in line or "Traceback" in line]
@@ -495,7 +587,7 @@ def main():
         print(f"{'ok  ' if p.returncode == 0 else 'FAIL'} {name} ({time.time() - start:.0f} s) {(p.stdout + p.stderr[-1500:]).strip()}", flush=True)
         return p.returncode == 0
 
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 3))) as pool:
         results = list(pool.map(run, enumerate(names)))
     print(f"{sum(results)} of {len(results)} passed")
     return 0 if all(results) else 1
