@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Typing
+Name[ar]=الكتابة بالصوت
+Comment=Speak English or Arabic and the text goes where your cursor is
+Exec=voice-typing
+Icon=voice-typing
+Categories=Utility;Accessibility;
+Keywords=speech;dictation;microphone;transcribe;
+StartupNotify=false
