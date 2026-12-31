@@ -23,6 +23,7 @@ import argparse
 import array
 import collections
 import ctypes
+import functools
 import json
 import math
 import os
@@ -50,7 +51,7 @@ from texts import EXAMPLES, NAMES, later, texts, tr
 from wayland import Desktop, Held
 from languages import BASES, LANGUAGES, Library, find, megabytes, quality
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 NAME = "Cosquad Typing"  # the same in every language
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_SHORTCUT = "Ctrl+Shift+Space"
@@ -546,8 +547,11 @@ class Touches:
             return False
         self.x.lib.XSync(self.x.display, 0)
         self._read()
-        typed = sum(at not in self.hotkey.times for at in self.shortcut)
-        if self.count + typed > self.expected:
+        typed = lambda: sum(at not in self.hotkey.times for at in self.shortcut)
+        if typed():  # pressed between the two readings? By now the shortcut knows it too
+            self.x.lib.XSync(self.hotkey.x.display, 0)
+            self.hotkey.read()
+        if self.count + typed() > self.expected:
             return True
         self.count = self.expected = 0
         return False
@@ -1173,7 +1177,7 @@ class Engine(QObject):
     def __init__(self):
         super().__init__()
         self.program = first_existing(f"{HERE}/voice-engine", f"{HERE}/../engine/target/release/voice-engine")
-        self.models = first_existing(f"{HERE}/models", f"{HERE}/../../tinyasr-models")
+        self.models = first_existing(f"{HERE}/models", f"{HERE}/../models")
         self.is_ready = False
         self.problem = ""
         self.languages = []  # (code, file)
@@ -1235,6 +1239,16 @@ def loudness(data):
     return max(max(samples), -min(samples)) / 32768 if samples else 0.0
 
 
+@functools.cache
+def raw_option():
+    """Since PipeWire 1.4, pw-record must be told to write the bare sound. Before, it always did, and didn't know the option."""
+    try:
+        about = subprocess.run(["pw-record", "--help"], capture_output=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ["--raw"]
+    return ["--raw"] if b"--raw" in about else []
+
+
 class Recorder(QObject):
     """The microphone, open only while recording."""
 
@@ -1252,7 +1266,7 @@ class Recorder(QObject):
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._ended)
         self.process.errorOccurred.connect(self._error)
-        self.process.start("pw-record", ["--raw", "--format", "s16", "--rate", str(SAMPLE_RATE), "--channels", "1",
+        self.process.start("pw-record", [*raw_option(), "--format", "s16", "--rate", str(SAMPLE_RATE), "--channels", "1",
                                          "--latency", "50ms", "-P", "{ application.name = \"Cosquad Typing\" }", "-"])
 
     def stop(self):
@@ -1278,7 +1292,7 @@ class Recorder(QObject):
         why = bytes(self.process.readAllStandardError()).decode(errors="replace").strip()
         if self.stopping:
             self.stopped.emit("")
-        elif "no target node" in why:
+        elif "no target node" in why or "no node available" in why:  # the second one: Debian 12
             self.stopped.emit(tr("No microphone was found. Is the sound card connected?"))
         else:
             self.stopped.emit(tr("The microphone stopped. {why}", why=why[-60:]).strip())
@@ -1308,6 +1322,25 @@ THEMES = {
 }
 
 
+def desktop_is_light():
+    """Whether the desktop prefers light colours."""
+    if hasattr(Qt, "ColorScheme"):
+        return QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Light
+    try:  # before Qt 6.5
+        from gi.repository import Gio, GLib
+    except ImportError:
+        return False
+    try:
+        answer = Gio.bus_get_sync(Gio.BusType.SESSION).call_sync(
+            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "Read",
+            GLib.Variant("(ss)", ("org.freedesktop.appearance", "color-scheme")), None, Gio.DBusCallFlags.NONE, 2000)
+        while isinstance(answer, GLib.Variant):
+            answer = answer.unpack()
+        return answer[0] != 1  # 1: dark
+    except GLib.Error:
+        return False
+
+
 class Theme(QObject):
     """The colours of everything: dark, light, or as the desktop is."""
 
@@ -1330,8 +1363,7 @@ class Theme(QObject):
         self.follow()
 
     def follow(self):
-        light = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Light
-        self.name = self.choice if self.choice in THEMES else "light" if light else "dark"
+        self.name = self.choice if self.choice in THEMES else "light" if desktop_is_light() else "dark"
         colours, roles = QPalette(), QPalette.ColorRole
         for role, colour in ((roles.Window, "ground"), (roles.WindowText, "text"), (roles.Base, "field"), (roles.Text, "text"),
                              (roles.Button, "button"), (roles.ButtonText, "text"), (roles.PlaceholderText, "off"), (roles.Highlight, "accent"),
@@ -3592,7 +3624,8 @@ def main():
     lost = lambda: desktop is not None and desktop.wire.closed and time.monotonic() - started > 30
     tick.timeout.connect(lambda: app.exit(RESTART) if (updated.check() or lost()) and panel.can_restart() else None)
     tick.start()
-    app.styleHints().colorSchemeChanged.connect(lambda _: theme.follow())
+    if hasattr(app.styleHints(), "colorSchemeChanged"):  # since Qt 6.5
+        app.styleHints().colorSchemeChanged.connect(lambda _: theme.follow())
     result = app.exec()
     if result == RESTART:
         server.close()

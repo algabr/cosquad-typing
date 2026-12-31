@@ -4,6 +4,10 @@ Speak, and the text goes where your cursor is: a terminal, a browser or any othe
 downloaded once (30 to 40 MB); after that everything runs on this computer, without internet. Recordings are never saved,
 and the microphone is open only while you record or test it.
 
+![Speaking into a terminal: the text appears at the cursor, and the bar shows the recording](docs/recording.png)
+
+**[Download](../../releases/latest)** for Debian, Ubuntu, Linux Mint and Kali. How to install it: [below](#install-update-and-remove).
+
 ## Use
 
 1. Start **Cosquad Typing** from the applications menu. The first time, a window helps you to choose your language, test the
@@ -19,6 +23,8 @@ quick menu.
 
 The settings have five pages: **General** (shortcut, language, start at login, the bar's shape and colours), **Languages**,
 **Writing style**, **My words** and **Recent texts**.
+
+![The settings](docs/settings.png)
 
 ### Languages
 
@@ -85,8 +91,12 @@ your keys and windows, so a few things are different:
 
 ## Install, update and remove
 
-    sudo apt install ./cosquad-typing_0.9.0_amd64.deb
-    sudo apt remove cosquad-typing
+Download the `.deb` file from the [newest release](../../releases/latest), open a terminal in the folder where it is, and install it:
+
+    sudo apt install ./cosquad-typing_*_amd64.deb
+
+It is for Debian 12, Ubuntu 24.04, Kali, Linux Mint 22 and newer, on 64-bit Intel and AMD computers. It hears the microphone through
+PipeWire; computers that still use only PulseAudio are untested. To remove the app: `sudo apt remove cosquad-typing`
 
 Until 0.8, this app was called Voice Typing. The new package replaces the old one, and the first start of Cosquad Typing takes
 over your settings, words and languages. Start it once yourself, also if the old one started when you logged in.
@@ -96,21 +106,28 @@ and Arabic once, because they are no longer part of the package. The languages a
 
 ## Build
 
-    export RUSTUP_HOME=$PWD/../.rust/rustup CARGO_HOME=$PWD/../.rust/cargo
-    (cd engine && ../../.rust/cargo/bin/cargo build --release)
+You need git, curl, dpkg and [Rust](https://rustup.rs) 1.85 or newer. The first line builds the engine, the second downloads two small
+models (6 MB) and makes the package:
+
+    (cd engine && cargo build --release)
     packaging/build-deb.sh
 
-- `engine/`: the recognizer, a Rust program built on [tinyasr](https://github.com/dkaraush/tinyasr) (`../tinyasr`)
+After that, `python3 app/cosquad_typing.py` starts the app without installing it.
+
+- `engine/`: the recognizer, a Rust program built on [tinyasr](https://github.com/dkaraush/tinyasr). An unchanged copy of it is in
+  `engine/tinyasr`
 - `app/`: the bar, shortcut, microphone and writing (Python, PyQt6)
 - `packaging/update-packs.py`: looks up the newest language files and writes their sizes and checksums to `app/languages.py`
 - `app/wayland.py`: the clipboard, the paste keys and the shortcut on Wayland desktops
 - `app/texts.py`: the translations of the app's own texts. A new language is a new column there
 - `tests/`: `test_text.py` checks the text rules, `test_texts.py` the translations, `test_languages.py` the downloads.
   `test_desktop.py` tries the app on invisible X11 desktops, and `test_wayland.py` on the Wayland desktops that are installed.
-  They need unpacked language files in `../tinyasr-models`. The clips are from
+  They need unpacked language files (`ar.tzf`, `en-ru-uk.tzf` and so on) in the folder that `MODELS` names. The clips are from
   [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0)
 
 The languages come from [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) on Hugging Face. The app asks that server
 only for the files, and sends nothing about you or your speech.
 
-GPL-3.0-or-later, like tinyasr.
+## License
+
+Made by Cosquad. GPL-3.0-or-later, see [LICENSE](LICENSE). The work of others in it is listed in [THIRD-PARTY.md](THIRD-PARTY.md).

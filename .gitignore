@@ -1,4 +1,5 @@
-# Built from the source
+# Built or downloaded
 /engine/target/
+/models/
 /*.deb
 __pycache__/

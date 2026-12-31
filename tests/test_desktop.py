@@ -229,6 +229,12 @@ def typing_and_clicking(n):
     assert d.enter().startswith(kept), "text from before the click was changed"
 
 
+def shortcut_between(n):
+    """The app's own shortcut is never taken for typing, but a real key is."""
+    d = Desk(n, start=False)
+    same("wrong of 20, a key is noticed", d.run("/usr/bin/python3", "-B", HERE + "/between.py", APP), "0 True")
+
+
 def changing_windows(n):
     d = Desk(n, "fast", "terminal_style=false\nlanguage=en\n")
     first = d.terminal()
@@ -794,7 +800,7 @@ def update(n):
         for name in ("voice-engine", "models"):
             source = f"{APP}/{name}"
             if not os.path.exists(source):
-                source = {"voice-engine": HERE + "/../engine/target/release/voice-engine", "models": HERE + "/../../tinyasr-models"}[name]
+                source = {"voice-engine": HERE + "/../engine/target/release/voice-engine", "models": HERE + "/../models"}[name]
             os.symlink(os.path.realpath(source), f"{copy}/{name}")
         for file in glob.glob(APP + "/*.py"):
             shutil.copy(file, copy)
@@ -828,7 +834,7 @@ TESTS = {
     "firefox-arabic-keys": browser("firefox", "fast", keyboard="ara"), "chromium-arabic-keys": browser("chromium", "fast", keyboard="ara"),
     "firefox-freezes": browser("firefox", "fast", stall=4.5),
     "chromium-slow-careful": browser("chromium", "careful", slow=True), "bash-prompt": bash_prompt, "xterm": xterm, "real-keyboard": real_keyboard, "typing-and-clicking": typing_and_clicking,
-    "changing-windows": changing_windows, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
+    "changing-windows": changing_windows, "shortcut-between": shortcut_between, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
     "my-words": my_words, "recent-and-panel": recent_and_panel, "silence": silence, "no-microphone": no_microphone,
     "shortcut-taken": shortcut_taken, "small-shape": small_shape, "languages": languages, "welcome": welcome, "app-language": app_language, "welcome-closed": welcome_closed,
     "from-an-older-version": from_an_older_version, "from-voice-typing": from_voice_typing, "damaged-language": damaged_language, "slow-tap": slow_tap, "engine-crash": engine_crash, "update": update,

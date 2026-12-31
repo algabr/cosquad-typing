@@ -3,10 +3,11 @@ name = "voice-engine"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+authors = ["Cosquad"]
 description = "Speech recognition process behind Cosquad Typing, built on tinyasr"
 
 [dependencies]
-tinyasr = { path = "../../tinyasr" }
+tinyasr = { path = "tinyasr" }  # unchanged from https://github.com/dkaraush/tinyasr, commit 39021c5372df3d311c9968583c60331e03ab097b
 
 [profile.release]
 opt-level = 3
