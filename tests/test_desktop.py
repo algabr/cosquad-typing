@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
-from desk import APP, CLIPS, HERE, SHORTCUT, Desk, Keys, until  # noqa: E402
+from desk import APP, CLIPS, HERE, SHORTCUT, Desk, Keys, PackServer, until  # noqa: E402
 
 BASH = "HISTFILE=$HOME/typed PROMPT_COMMAND='history -a' PS1='$ ' HISTCONTROL= bash --norc -i"
 
@@ -32,6 +32,7 @@ def speaks_into_terminal(d, clip, hold, live):
     line = d.enter()
     same("the terminal's line", line, r["text"] + " ")
     same("problem", r["problem"], "")
+    same("messages", r["said"], [])  # such as that the window is very slow
     same("the clipboard afterwards", d.clipboard(), "old")
     assert (r["live"] > 0) == live, f"pieces written while speaking: {r['live']}"
     return r
@@ -89,28 +90,40 @@ PAGE = """<meta charset=utf-8><title>page:</title><style>*{font-size:18px}#a,#b{
 <script>setInterval(() => fetch("/", {method: "POST", body: JSON.stringify([a.value, b.innerText])}), 300)</script>"""
 
 
+def signal_all(process, what):
+    """Sends a signal to a program and its children."""
+    pids = [process.pid]
+    for pid in pids:
+        try:
+            for thread in os.listdir(f"/proc/{pid}/task"):
+                with open(f"/proc/{pid}/task/{thread}/children") as f:
+                    pids += map(int, f.read().split())
+        except OSError:
+            pass  # it has just ended
+    for pid in pids:
+        try:
+            os.kill(pid, what)
+        except OSError:
+            pass
+
+
 def slowed_down(process, on):
-    """Lets a program and its children run only a fifth of the time, as on a very busy computer, while on[0] is true."""
+    """Lets a program run only a fifth of the time, as on a very busy computer, while on[0] is true."""
     chance = random.Random(os.getpid())
     while on[0]:
-        pids = [process.pid]
-        for pid in pids:
-            try:
-                for thread in os.listdir(f"/proc/{pid}/task"):
-                    with open(f"/proc/{pid}/task/{thread}/children") as f:
-                        pids += map(int, f.read().split())
-            except OSError:
-                pass  # it has just ended
-        for what, seconds in ((signal.SIGSTOP, chance.uniform(0.08, 0.42)), (signal.SIGCONT, 0.06)):
-            for pid in pids:
-                try:
-                    os.kill(pid, what)
-                except OSError:
-                    pass
-            time.sleep(seconds)
+        signal_all(process, signal.SIGSTOP)
+        time.sleep(chance.uniform(0.08, 0.42))
+        signal_all(process, signal.SIGCONT)
+        time.sleep(0.06)
 
 
-def browser(program, style, slow=False):
+def freeze(process, seconds):
+    signal_all(process, signal.SIGSTOP)
+    time.sleep(seconds)
+    signal_all(process, signal.SIGCONT)
+
+
+def browser(program, style, slow=False, stall=0):
     def test(n):
         page = ["", ""]
 
@@ -143,26 +156,29 @@ def browser(program, style, slow=False):
         on = [slow]
         threading.Thread(target=slowed_down, args=(process, on)).start()
         try:
-            return write_in_page(d, page, x, y, h, slow)
+            return write_in_page(d, page, x, y, h, slow, during=stall and (lambda: freeze(process, stall)))
         finally:
             on[0] = False
             time.sleep(0.6)
     return test
 
 
-def write_in_page(d, page, x, y, h, slow):
+def write_in_page(d, page, x, y, h, slow, during=None):
     for i, (place, clips) in enumerate(((0.3, ["en.wav"]), (0.5, ["ar.wav", "en.wav"]))):
         d.x("mousemove", str(x + 200), str(int(y + h * place)), "click", "1")
         time.sleep(1.5 if slow else 0.4)
-        wanted = ""
+        wanted, warned = "", False
         for clip in clips:
-            r = d.dictate(clip, hold=clip == "en.wav")
+            r = d.dictate(clip, hold=clip == "en.wav", during=clip == "ar.wav" and during, at=2.7)
             if slow and r["problem"]:  # it may give up, but then the text is copied and the text from before is still there
                 same("the clipboard", d.clipboard(), r["text"])
                 assert page[i].replace("\u00a0", " ").strip().startswith(wanted.strip()), f"{page[i]!r}, before: {wanted!r}"
                 return "gave up safely: " + r["problem"]
             wanted += r["text"] + " "
-        until(lambda: page[i].replace("\u00a0", " ").strip() == wanted.strip(), 5 if slow else 1)
+            warned = warned or any("words may be missing" in said for said in r["said"])
+        right = until(lambda: page[i].replace("\u00a0", " ").strip() == wanted.strip(), 5 if slow else 1)
+        if slow and warned and not right:  # a browser this slow drops texts by itself: then the user has to know
+            return "words are missing, and the app said so"
         same(["the text box", "the rich text box"][i], page[i].replace("\u00a0", " ").strip(), wanted.strip())
     assert wanted[-2] == ".", "outside terminals sentences stay whole"
 
@@ -236,7 +252,8 @@ def bar_buttons(n):
     r = d.dictate("en.wav", during=lambda: d.button("left"), at=4, stop=False)
     same("after finish", d.enter(), r["text"] + " ")
     d.button("language")
-    d.button("language")
+    d.x("key", "Down", "Down", "Down", "Return")  # automatic, English, Arabic
+    time.sleep(0.3)
     assert "language=ar" in d.conf(), d.conf()
     n = len(d.events())
     d.button("logo")
@@ -304,16 +321,19 @@ def settings(n):
     d.keys.tap("F9")
     time.sleep(0.3)
     assert "shortcut=F9" in d.conf(), d.conf()
-    press("Tab", "Right")
+    press("Tab", "space")
+    press("Down", "Down", "Return")
     assert "language=en" in d.conf(), d.conf()
     login = d.home + "/.config/autostart/voice-typing.desktop"
-    press("Tab", "space")
+    press("Tab", "Tab", "space")
     assert os.path.exists(login), "start at login"
     press("space")
     assert not os.path.exists(login), "start at login, off"
-    press("Tab", "space")
-    assert "hide_bar=true" in d.conf(), d.conf()
-    press(*["shift+Tab"] * 4, "Down", "Tab", "Down")
+    press("Tab", "Right", "Right")
+    assert "bar=hidden" in d.conf(), d.conf()
+    press("Tab", "Right")
+    assert "colours=light" in d.conf() or "colours=dark" in d.conf(), d.conf()
+    press(*["shift+Tab"] * 6, "Down", "Down", "Tab", "Down")
     assert "style=fast" in d.conf(), d.conf()
     press("Down")
     assert "style=end" in d.conf(), d.conf()
@@ -345,25 +365,34 @@ def settings(n):
     assert d.visible("^Voice Typing$"), "a second start doesn't bring the bar back"
 
 
+def clicker(d, w):
+    """Clicks at places inside the window."""
+    info = d.run("xwininfo", "-id", w)
+    left, top = (int(next(line for line in info.split("\n") if f"Absolute upper-left {a}" in line).split()[-1]) for a in "XY")
+    return lambda x, y: (d.x("mousemove", str(left + x), str(top + y), "click", "1"), time.sleep(0.4))
+
+
 def settings_by_mouse(n):
     d = Desk(n, "careful")
     d.terminal()
     d.button("left")
     w = d.window("--name", SETTINGS)
     time.sleep(0.6)
-    frame = [int(v) for v in d.run("xprop", "-id", w, "_NET_FRAME_EXTENTS").split("=")[1].split(",")]
-    assert frame, "no window frame"
-    info = d.run("xwininfo", "-id", w)
-    left, top = (int(next(line for line in info.split("\n") if f"Absolute upper-left {a}" in line).split()[-1]) for a in "XY")
-    click = lambda x, y: (d.x("mousemove", str(left + x), str(top + y), "click", "1"), time.sleep(0.4))
-    click(675, 245)
+    click = clicker(d, w)
+    click(680, 245)
+    d.x("key", "Down", "Down", "Down", "Return")
+    time.sleep(0.4)
     assert "language=ar" in d.conf(), d.conf()
-    click(80, 132)
+    click(787, 454)
+    assert "colours=light" in d.conf(), d.conf()
+    click(80, 176)
     click(480, 260)  # anywhere on the card
     assert "style=fast" in d.conf(), d.conf()
     click(480, 456)  # anywhere on the row
     assert "terminal_style=false" in d.conf(), d.conf()
     d.button("language")
+    d.x("key", "Down", "Return")
+    time.sleep(0.4)
     assert "language=auto" in d.conf(), d.conf()
     d.button("left")
     assert until(lambda: not d.visible(SETTINGS), 3), "a second click on the button doesn't close the settings"
@@ -409,7 +438,7 @@ def recent_and_panel(n):
     d.activate(t)
     r = d.dictate("en.wav")
     d.enter()
-    d.menu(4)  # opens the list of recent texts
+    d.menu(5)  # opens the list of recent texts
     d.x("key", "Return")
     time.sleep(0.4)
     same("copied from the menu", d.clipboard(), r["text"])
@@ -417,7 +446,7 @@ def recent_and_panel(n):
     d.button("left")
     d.window("--name", SETTINGS)
     time.sleep(0.4)
-    d.x("key", "Tab", "shift+Tab", "Down", "Down", "Down", "Tab", "space")
+    d.x("key", "Tab", "shift+Tab", "Down", "Down", "Down", "Down", "Tab", "space")
     time.sleep(0.4)
     same("copied from the settings", d.clipboard(), r["text"])
     d.x("key", "Escape")
@@ -436,6 +465,176 @@ def recent_and_panel(n):
         time.sleep(1.5)  # or the next click makes a double click
         same("the bar after a click on its icon", d.visible("^Voice Typing$"), wanted)
     same("the window in use", d.x("getactivewindow"), t)
+
+
+def small_shape(n):
+    d = Desk(n, "fast", "bar=mini\nterminal_style=false\n")
+    d.terminal()
+    d.x("mousemove", "300", "300")
+    small = until(lambda: (g := d.geometry(d.bar))[2] == 46 and g, 5)
+    assert small and small[3] == 46, d.geometry(d.bar)
+    logo = lambda: (small[0] + 23, small[1] + 23)
+    d.x("mousemove", *map(str, logo()))
+    whole = until(lambda: (g := d.geometry(d.bar))[2] > 300 and g, 3)
+    assert whole and whole[0] == small[0], f"it doesn't open to the right: {whole}"
+    d.x("mousemove", "300", "300")
+    assert until(lambda: d.geometry(d.bar) == small, 4), f"it doesn't close: {d.geometry(d.bar)}"
+    r = d.dictate("en.wav", hold=True)
+    same("the line", d.enter(), r["text"] + " ")
+    assert until(lambda: d.geometry(d.bar) == small, 5), f"it isn't back in its place: {d.geometry(d.bar)}"
+    # By the logo, and drag it to the right side: there it opens to the left, with the logo still under the pointer.
+    x, y = logo()
+    d.x("mousemove", str(x), str(y), "mousedown", "1")
+    for i in range(1, 11):
+        d.x("mousemove", str(x + i * 60), str(y - i * 30))
+    d.x("mouseup", "1")
+    time.sleep(0.5)
+    same("recordings after dragging the logo", [e for e in d.events() if e[1] == "start"][1:], [])
+    d.x("mousemove", "300", "300")
+    small = until(lambda: (g := d.geometry(d.bar))[2] == 46 and g, 5)
+    assert small and small[0] > 850 and small[1] < 500, f"dragged: {d.geometry(d.bar)}"
+    n = len(d.events())
+    d.x("mousemove", *map(str, logo()))
+    time.sleep(0.6)
+    whole = d.geometry(d.bar)
+    same("the right edge", whole[0] + whole[2], small[0] + 46)
+    d.x("click", "1")
+    d.play("en.wav").wait()
+    d.x("click", "1")
+    r = d.wait("written", n)
+    assert r and r[3], "a click on the logo doesn't record"
+    d.x("mousemove", "300", "300")
+    assert until(lambda: d.geometry(d.bar) == small, 6), d.geometry(d.bar)
+    d.app.terminate()
+    d.app.wait(6)
+    d.start_app()
+    assert until(lambda: d.geometry(d.bar) == small, 5), f"another place after a restart: {d.geometry(d.bar)}, {small}"
+
+
+# ---------------------------------------------------------------- languages
+
+
+def languages(n):
+    """Adds French in the settings, dictates in it, and removes it."""
+    server = PackServer(4)
+    d = Desk(n, "careful", source=server.url)
+    t = d.terminal()
+    d.menu(4)
+    d.window("--name", SETTINGS)
+    time.sleep(0.6)
+    d.x("type", "fren")
+    time.sleep(0.4)
+    count = len(d.events())
+    d.x("key", "Tab", "space")
+    assert until(lambda: 'languages="en,ar,fr"' in d.conf(), 3), d.conf()
+    d.activate(t)
+    r = d.dictate("en.wav")  # the others go on working during the download
+    same("the line", d.enter(), r["text"] + " ")
+    assert d.wait("ready", count), "French isn't loaded"
+    same("downloads", server.asked, ["fr-de.tzf.gz"])
+    r = d.dictate("fr.wav")
+    assert "contrôle de sa voiture" in r["text"], r
+    d.enter()
+    same("engines", len(d.children("voice-engine")), 1)
+    w = d.window("--name", SETTINGS)
+    click = clicker(d, w)
+    d.activate(w)
+    count = len(d.events())
+    d.x("key", "Tab", "space")  # from the search to the button, which is now Remove
+    assert until(lambda: 'languages="en,ar"' in d.conf(), 3), d.conf()
+    assert d.wait("ready", count) and len(os.listdir(d.languages)) == 2, os.listdir(d.languages)
+    # A download that fails, and another try.
+    server.answer = 404
+    d.x("type", "germ")  # after a click on Remove, the search is ready for another name
+    time.sleep(0.4)
+    click(785, 195)
+    assert until(lambda: len(server.asked) == 2, 5), server.asked
+    time.sleep(0.5)
+    server.answer = 200
+    count = len(d.events())
+    click(785, 195)  # "Try again"
+    assert d.wait("ready", count), (server.asked, d.conf())
+    assert 'languages="en,ar,de"' in d.conf(), d.conf()
+
+
+def welcome(n):
+    """A new user: chooses a language, tests the microphone and says a sentence."""
+    server = PackServer(5)
+    d = Desk(n, languages=None, have=(), source=server.url)
+    w = d.window("--name", "^Welcome")
+    time.sleep(0.6)
+    d.x("type", "engl")
+    time.sleep(0.4)
+    d.x("key", "Tab", "space")
+    assert until(lambda: "languages=en" in d.conf(), 3), d.conf()
+    info = d.run("xwininfo", "-id", w)
+    x, y, width, height = (int(next(line for line in info.split("\n") if a in line).split()[-1])
+                           for a in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height"))
+    forward = lambda: (d.x("mousemove", str(x + width - 60), str(y + height - 38), "click", "1"), time.sleep(0.5))
+    forward()
+    assert until(lambda: d.children("pw-record"), 3), "the microphone test doesn't listen"
+    forward()
+    assert until(lambda: not d.children("pw-record"), 4), "the microphone test goes on listening"
+    assert d.wait("ready"), "the language isn't loaded"
+    r = d.dictate("en.wav", hold=True)
+    assert r["problem"] == "" and r["text"].startswith("The cabbage"), r
+    d.x("key", "ctrl+a", "ctrl+c")
+    same("the box", d.clipboard(), r["text"] + " ")
+    forward()
+    assert not d.visible("^Welcome") and "welcomed=true" in d.conf(), d.conf()
+    d.app.terminate()
+    d.app.wait(6)
+    d.start_app()
+    assert not d.visible("^Welcome"), "the welcome comes again"
+
+
+def welcome_closed(n):
+    """Closing the window without a language downloads nothing, and it comes again the next time."""
+    server = PackServer(1)
+    d = Desk(n, languages=None, have=(), source=server.url)
+    d.activate(d.window("--name", "^Welcome"))
+    d.x("key", "Escape")
+    assert until(lambda: not d.visible("^Welcome"), 3), "Escape doesn't close it"
+    d.app.terminate()
+    d.app.wait(6)
+    d.start_app()
+    assert until(lambda: d.visible("^Welcome"), 5), "it doesn't come again"
+    d.x("key", "Escape")
+    time.sleep(0.5)
+    d.button("logo")  # recording without a language leads there too
+    assert until(lambda: d.visible("^Welcome"), 3), "the microphone does nothing"
+    same("downloads", server.asked, [])
+    assert not d.children("voice-engine") and "languages" not in d.conf(), d.conf()
+
+
+def from_an_older_version(n):
+    """Until 0.5, English and Arabic came with the app. Now they are downloaded without a question."""
+    server = PackServer(1)
+    d = Desk(n, languages=None, have=(), conf="welcomed=true\nlanguage=ar\nhide_bar=false\n", source=server.url)
+    assert until(lambda: len([f for f in os.listdir(d.languages) if f.endswith(".tzf")]) == 2, 15), os.listdir(d.languages)
+    same("downloads", sorted(server.asked), ["ar.tzf.gz", "en-ru-uk.tzf.gz"])
+    assert not d.visible("^Welcome") and 'languages="en,ar"' in d.conf() and "language=ar" in d.conf(), d.conf()
+    until(lambda: len([e for e in d.events() if e[1] == "ready"]) == 2, 15)
+    d.terminal()
+    r = d.dictate("ar.wav")
+    assert "الأطلسي" in r["text"], r
+    same("the line", d.enter(), r["text"] + " ")
+
+
+def damaged_language(n):
+    server = PackServer(1)
+    d = Desk(n, source=server.url, start=False)
+    file = next(f"{d.languages}/{f}" for f in os.listdir(d.languages) if f.startswith("ar"))
+    os.remove(file)
+    with open(file, "wb") as f:
+        f.write(b"TZF7 not really")
+    d.start_app()
+    assert until(lambda: os.path.getsize(file) > 1e7 if os.path.exists(file) else False, 15), "it isn't downloaded again"
+    same("downloads", server.asked, ["ar.tzf.gz"])
+    until(lambda: len([e for e in d.events() if e[1] == "ready"]) == 2, 15)
+    d.terminal()
+    r = d.dictate("ar.wav")
+    assert "الأطلسي" in r["text"], r
 
 
 # ---------------------------------------------------------------- trouble
@@ -514,6 +713,7 @@ def update(n):
             if not os.path.exists(source):
                 source = {"voice-engine": HERE + "/../engine/target/release/voice-engine", "models": HERE + "/../../tinyasr-models"}[name]
             os.symlink(os.path.realpath(source), f"{copy}/{name}")
+        shutil.copy(APP + "/languages.py", copy)
         file = copy + "/voice_typing.py"
         shutil.copy(APP + "/voice_typing.py", file)
         d = Desk(n, app=copy)
@@ -541,10 +741,12 @@ TESTS = {
     "firefox-fast": browser("firefox", "fast"), "firefox-careful": browser("firefox", "careful"),
     "chromium-fast": browser("chromium", "fast"), "chromium-careful": browser("chromium", "careful"),
     "chromium-slow": browser("chromium", "fast", slow=True), "firefox-slow": browser("firefox", "fast", slow=True),
+    "firefox-freezes": browser("firefox", "fast", stall=4.5),
     "chromium-slow-careful": browser("chromium", "careful", slow=True), "bash-prompt": bash_prompt, "xterm": xterm, "real-keyboard": real_keyboard, "typing-and-clicking": typing_and_clicking,
     "changing-windows": changing_windows, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
     "my-words": my_words, "recent-and-panel": recent_and_panel, "silence": silence, "no-microphone": no_microphone,
-    "shortcut-taken": shortcut_taken, "engine-crash": engine_crash, "update": update,
+    "shortcut-taken": shortcut_taken, "small-shape": small_shape, "languages": languages, "welcome": welcome, "welcome-closed": welcome_closed,
+    "from-an-older-version": from_an_older_version, "damaged-language": damaged_language, "engine-crash": engine_crash, "update": update,
 }
 
 

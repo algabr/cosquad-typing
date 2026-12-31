@@ -1,11 +1,13 @@
 # Voice Typing
 
-Speak English or Arabic and the text goes where your cursor is: a terminal, a browser or any other app. Everything runs
-on this computer. Recordings are never saved, and the microphone is open only while you record.
+Speak, and the text goes where your cursor is: a terminal, a browser or any other app. It knows 73 languages. Each one is
+downloaded once (30 to 40 MB); after that everything runs on this computer, without internet. Recordings are never saved,
+and the microphone is open only while you record or test it.
 
 ## Use
 
-1. Start **Voice Typing** from the applications menu. A small bar appears and stays on top of the other windows.
+1. Start **Voice Typing** from the applications menu. The first time, a window helps you to choose your language, test the
+   microphone and say a first sentence. Then a small bar stays on top of the other windows.
 2. Click where the text should go.
 3. **Hold Ctrl+Shift+Space while you speak**, and let go to finish. Or tap it to start and tap it again to finish. A click
    on the microphone in the bar does the same.
@@ -15,8 +17,18 @@ The bar: **microphone** (red while recording) | **status** | **language** | **se
 two are **finish** (✓) and **cancel** (✕), which takes the text away again. Drag the bar to move it. Right-click it for a
 quick menu.
 
-The settings have four pages: **General** (shortcut, language, start at login, hide the bar), **Writing style**, **My words** and
-**Recent texts**.
+The settings have five pages: **General** (shortcut, language, start at login, the bar's shape and colours), **Languages**,
+**Writing style**, **My words** and **Recent texts**.
+
+### Languages
+
+- **Add** on the page Languages downloads a language, checks it and makes it ready; the app needn't be restarted. A lost
+  connection is no problem: the download goes on where it stopped. **Remove** gives the space back.
+- The language button in the bar shows your languages. **Automatic** chooses among them by itself. It needs about 3 seconds of
+  speech to be reliable, so choose the language yourself for short phrases. Each recording is in one language.
+- Some languages have variants, such as the Arabic dialects or traditional Chinese. Choose one next to **Remove**.
+- "Very good", "Good", "Fair" and "Basic" come from tests by the makers of the models. Point at the word to see the number.
+- Every added language needs about 50 MB of memory.
 
 ### Writing styles
 
@@ -31,6 +43,8 @@ Choose one in the settings; the page shows an example of each:
 The final text is the same in all three. The app corrects with Backspace, and only text it has just written: if you type or
 click while you speak, everything before that stays as it is, and you can copy the correct text from **Recent texts**.
 **If you change windows** before the text is complete, it stops writing there and copies the whole text instead.
+**If a window is very slow,** it can lose words. The app notices how slow it is and tells you; the full text is in **Recent
+texts**.
 
 ### More
 
@@ -42,10 +56,10 @@ click while you speak, everything before that stays as it is, and you can copy t
   same from outside.
 - **Shortcut:** click **Change** and press the new keys.
 - **Recent texts** has the last 10, to copy again; they are forgotten when you quit.
-- **The icon in your panel** shows or hides the bar.
-- **Language:** AUTO, EN (English) or AR (Arabic). AUTO needs about 3 seconds of speech to be reliable, so choose the language
-  for short phrases. Each recording is in one language.
-- **Nothing is heard?** The green bars move when the microphone hears something. In VMware, check that the sound card is
+- **The bar's shape** (page General): the whole bar, only a round **microphone** that opens when you point at it, or nothing
+  until you record. The icon in your panel shows or hides the bar.
+- **Colours:** dark, light, or automatic, like your desktop.
+- **Nothing is heard?** The bars next to the time move when the microphone hears something. In VMware, check that the sound card is
   connected and that the host lets VMware use the microphone.
 - A recording stops by itself after 10 minutes.
 
@@ -53,10 +67,11 @@ Check numbers, times and names before you send: they are the most common mistake
 
 ## Install, update and remove
 
-    sudo apt install ./voice-typing_0.5.0_amd64.deb
+    sudo apt install ./voice-typing_0.6.0_amd64.deb
     sudo apt remove voice-typing
 
-From 0.2.0 on, the app restarts itself a few seconds after an update.
+The app restarts itself a few seconds after an update. The first start after an update from 0.5 or older downloads English
+and Arabic once, because they are no longer part of the package. The languages are in `~/.local/share/voice-typing`.
 
 ## Build
 
@@ -66,7 +81,12 @@ From 0.2.0 on, the app restarts itself a few seconds after an update.
 
 - `engine/`: the recognizer, a Rust program built on [tinyasr](https://github.com/dkaraush/tinyasr) (`../tinyasr`)
 - `app/`: the bar, shortcut, microphone and writing (Python, PyQt6)
-- `tests/`: `test_text.py` checks the text rules, `test_desktop.py` tries the app on invisible desktops. The clips are from
+- `packaging/update-packs.py`: looks up the newest language files and writes their sizes and checksums to `app/languages.py`
+- `tests/`: `test_text.py` checks the text rules, `test_languages.py` the downloads, and `test_desktop.py` tries the app on
+  invisible desktops. It needs unpacked language files in `../tinyasr-models`. The clips are from
   [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0)
+
+The languages come from [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) on Hugging Face. The app asks that server
+only for the files, and sends nothing about you or your speech.
 
 GPL-3.0-or-later, like tinyasr.

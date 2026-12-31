@@ -1,5 +1,7 @@
 """A private, invisible desktop with a window manager, a virtual microphone and the app."""
 import ctypes
+import http.server
+import importlib.util
 import json
 import os
 import shutil
@@ -7,12 +9,47 @@ import signal
 import subprocess as sp
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+MODELS = os.path.realpath(os.environ.get("MODELS", HERE + "/../../tinyasr-models"))  # unpacked language packs
 APP = os.path.realpath(os.environ.get("APP", HERE + "/../app"))  # the folder of voice_typing.py
 CLIPS = HERE + "/clips/"
 SHORTCUT = "Control_L+Shift_L+space"
+
+
+class PackServer:
+    """Gives the language packs in MODELS/packs, slowly enough to watch. `answer` can be changed to a number, such as 404."""
+
+    def __init__(self, seconds=3.0):
+        outer, self.asked, self.answer, self.seconds = self, [], 200, seconds
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.asked.append(self.path[1:])
+                self.send_response(outer.answer)
+                if outer.answer != 200:
+                    self.end_headers()
+                    return
+                with open(f"{MODELS}/packs{self.path}", "rb") as f:
+                    data = f.read()
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                step = len(data) // 40 + 1
+                try:
+                    for i in range(0, len(data), step):
+                        self.wfile.write(data[i:i + step])
+                        time.sleep(outer.seconds / 40)
+                except OSError:
+                    pass  # cancelled
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}/"
 
 
 def until(what, seconds=20.0):
@@ -23,6 +60,14 @@ def until(what, seconds=20.0):
         if result or time.monotonic() > end:
             return result
         time.sleep(0.04)
+
+
+def packs():
+    """The packs' names, with the size and checksum of each."""
+    spec = importlib.util.spec_from_file_location("languages", APP + "/languages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.PACKS
 
 
 class Keys:
@@ -61,7 +106,8 @@ class Keys:
 class Desk:
     all = []
 
-    def __init__(self, number, style="careful", conf="", mic=True, real_keyboard=False, app=APP, start=True):
+    def __init__(self, number, style="careful", conf="", mic=True, real_keyboard=False, app=APP, start=True,
+                 languages="en,ar", have=("en-ru-uk", "ar"), screen="1100x750", source=None):
         Desk.all.append(self)
         self.number, self.app_folder = number, app
         self.home = tempfile.mkdtemp(prefix="voice-typing-test-")
@@ -70,8 +116,10 @@ class Desk:
         self.env = {"PATH": "/usr/bin:/bin", "HOME": self.home, "XDG_RUNTIME_DIR": self.home + "/run", "TMPDIR": self.home + "/run",
                     "DISPLAY": f":{number}", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "NO_AT_BRIDGE": "1", "GIO_USE_VFS": "local",
                     "GTK_USE_PORTAL": "0"}
+        if source:
+            self.env["VOICE_TYPING_SOURCE"] = source
         self.outer = dict(self.env, DISPLAY=f":{number + 500}")
-        screen = ["-screen", "0", "1100x750x24", "-nolisten", "tcp"]
+        screen = ["-screen", "0", screen + "x24", "-nolisten", "tcp"]
         if real_keyboard:
             # A desktop in a desktop: keys pressed in the outer one come from a keyboard, not from the test extension.
             self.start("Xvfb", f":{number + 500}", *screen, env=self.outer)
@@ -100,7 +148,12 @@ class Desk:
         os.makedirs(self.home + "/.config/voice-typing")
         self.conf_file = self.home + "/.config/voice-typing/voice-typing.conf"
         with open(self.conf_file, "w") as f:
-            f.write(f"[General]\nstyle={style}\nwelcomed=true\n{conf}")
+            new = f'languages="{languages}"\nwelcomed=true\n' if languages else ""
+            f.write(f"[General]\nstyle={style}\n{new}{conf}")
+        self.languages = self.home + "/.local/share/voice-typing/languages"
+        os.makedirs(self.languages)
+        for pack in have:
+            os.symlink(f"{MODELS}/{pack}.tzf", f"{self.languages}/{pack}-{packs()[pack][1][:8]}.tzf")
         if start:
             self.start_app()
 
@@ -122,7 +175,7 @@ class Desk:
         n = len(self.events())
         self.app = self.start("/usr/bin/python3", HERE + "/logged_app.py", self.app_folder, *args, env=env)
         self.bar = self.window("--name", "^Voice Typing$")
-        assert self.wait("ready", after=n), "the speech engine didn't load"
+        assert not os.listdir(self.languages) or self.wait("ready", after=n), "the speech engine didn't load"
 
     def children(self, name):
         return [int(p) for p in self.run("pgrep", "-P", str(self.app.pid), name).split()]
@@ -221,14 +274,14 @@ class Desk:
     def button(self, name):
         """Clicks a button of the bar."""
         x, y, w, h = self.geometry(self.bar)
-        right = {"right": 23, "left": 63, "language": 113, "logo": w - 23}[name]
-        self.x("mousemove", str(x + w - right), str(y + h - 20), "click", "1")
+        right = {"right": 20, "left": 58, "language": 123, "logo": w - 23}[name]
+        self.x("mousemove", str(x + w - right), str(y + h - 23), "click", "1")
         time.sleep(0.5)
 
     def menu(self, up):
         """Opens the bar's menu with a right click and chooses an entry, counted from the bottom."""
         x, y, _, _ = self.geometry(self.bar)
-        self.x("mousemove", str(x + 90), str(y + 20), "click", "3")
+        self.x("mousemove", str(x + 90), str(y + 23), "click", "3")
         time.sleep(0.5)
         self.x("key", *["Up"] * up, "Return")
 

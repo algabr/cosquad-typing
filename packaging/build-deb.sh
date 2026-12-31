@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds voice-typing_<version>_amd64.deb from the compiled engine, the app and the models.
+# Builds voice-typing_<version>_amd64.deb from the compiled engine, the app and the two small models that every language
+# needs. The languages themselves are downloaded by the app.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
 version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' app/voice_typing.py)
@@ -9,7 +10,8 @@ root="$work/root"
 lib="$root/usr/lib/voice-typing"
 install -Dm755 -s engine/target/release/voice-engine "$lib/voice-engine"
 install -Dm755 app/voice_typing.py "$lib/voice_typing.py"
-for m in en-ru-uk.tzf ar.tzf silero_vad.onnx tinylid.bin; do
+install -Dm644 app/languages.py "$lib/languages.py"
+for m in silero_vad.onnx tinylid.bin; do
     install -Dm644 "../tinyasr-models/$m" "$lib/models/$m"
 done
 install -Dm644 packaging/voice-typing.desktop "$root/usr/share/applications/voice-typing.desktop"
@@ -27,8 +29,9 @@ Depends: python3, python3-pyqt6, xdotool, pipewire-bin, libx11-6, libxi6, libxts
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Description: Speak English or Arabic and the text goes where your cursor is
- Works offline in any app on an X11 desktop, by a shortcut or a small bar.
+Description: Speak, and the text goes where your cursor is
+ Works in any app on an X11 desktop, by a shortcut or a small bar. Knows 73
+ languages: each one is downloaded once, then everything works offline.
  Built on tinyasr (GPL-3.0-or-later).
 C
 chmod -R u=rwX,go=rX "$root"

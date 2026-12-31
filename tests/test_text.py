@@ -91,6 +91,24 @@ class Text(unittest.TestCase):
         self.assertEqual(v.as_command("One. Two", 0), "one. Two")
         self.assertEqual(v.as_command("One. Two", 4), "One. Two")
 
+    def test_terminal_style_in_other_languages(self):
+        for lang, text, wanted in (("de", "Dateien anzeigen.", "Dateien anzeigen"), ("tr", "Işık aç.", "ışık aç"), ("tr", "İndir.", "indir"),
+                                   ("hi", "फ़ाइलें दिखाओ।", "फ़ाइलें दिखाओ"), ("zh", "列出文件。", "列出文件"), ("zh", "列出。删除。", "列出。删除。"),
+                                   ("ru", "Покажи файлы.", "покажи файлы"), ("ur", "فائل دکھاؤ۔", "فائل دکھاؤ")):
+            self.assertEqual(v.as_command(text, lang=lang), wanted)
+
+    def test_gap(self):
+        for text, wanted in (("Hello.", " "), ("نعم", " "), ("你好。", ""), ("はい", ""), ("네.", " "), ("สวัสดี", " "), ("", " ")):
+            self.assertEqual(v.gap(text), wanted)
+
+    def test_my_words_in_other_scripts(self):
+        words = v.Words(Settings())
+        for heard, wanted in (("कम", "KAM"), ("克劳德", "Claude"), ("สวัส", "X"), ("istanbul", "Istanbul")):
+            words.add(heard, wanted)
+        for text, wanted in (("कमी कम है", "कमी KAM है"), ("我用克劳德写", "我用Claude写"), ("สวัสดี", "Xดี"), ("bir İstanbul", "bir Istanbul"),
+                             ("istanbullu", "istanbullu")):
+            self.assertEqual(words.fix(text), wanted)
+
     def test_my_words(self):
         saved = Settings()
         words = v.Words(saved)
@@ -135,7 +153,7 @@ class Text(unittest.TestCase):
             self.assertEqual(text[v.follows(written, text):], wanted)
 
     def test_erasable(self):
-        for text, wanted in (("abc é", True), ("عاصفة", True), ("عَ", False), ("😀", False), ("", True)):
+        for text, wanted in (("abc é", True), ("عاصفة", True), ("عَ", False), ("की", False), ("你好", True), ("😀", False), ("", True)):
             self.assertEqual(v.erasable(text), wanted)
 
     def test_shortcuts(self):
