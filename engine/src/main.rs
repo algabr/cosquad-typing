@@ -1,4 +1,4 @@
-//! Recognizes speech for the Voice Typing window. It stays running with the models loaded, so recording starts at once.
+//! Recognizes speech for the Cosquad Typing window. It stays running with the models loaded, so recording starts at once.
 //!
 //!   voice-engine DIR CODE=FILE...
 //!

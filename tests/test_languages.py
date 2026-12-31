@@ -128,7 +128,7 @@ class Download(unittest.TestCase):
         with open(lib.ready()[0][1], "rb") as f:
             self.assertEqual(f.read(), MODEL)
         self.assertEqual((steps[0], steps[-1], steps == sorted(steps)), (0, 1, True))
-        self.assertEqual(Server.asked, [("/x/fr-de.tzf.gz", "voice-typing")])  # nothing about the user
+        self.assertEqual(Server.asked, [("/x/fr-de.tzf.gz", "cosquad-typing")])  # nothing about the user
         lib.add("de")  # comes with French
         self.assertEqual(([c for c, _ in lib.ready()], len(Server.asked)), (["fr", "de"], 1))
         lib.remove("fr")

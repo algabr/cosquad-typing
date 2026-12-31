@@ -1,4 +1,4 @@
-"""Voice Typing on Wayland desktops: the clipboard, the paste keys and the shortcut.
+"""Cosquad Typing on Wayland desktops: the clipboard, the paste keys and the shortcut.
 
 On Wayland no program can see or press keys for another one, unless the desktop offers a way. There are two kinds:
 - Sway, labwc and others made with wlroots have Wayland extensions for the clipboard, for a keyboard and for the list of windows.
@@ -400,7 +400,7 @@ class Portal(QObject):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.count = 0
         # Programs outside of a sandbox have to say who they are, so that the desktop can remember what was allowed.
-        self.call("org.freedesktop.host.portal.Registry", "Register", "(sa{sv})", ("voice-typing", {}))
+        self.call("org.freedesktop.host.portal.Registry", "Register", "(sa{sv})", ("cosquad-typing", {}))
 
     def call(self, interface, method, kinds, args, then=None, path=PATH):
         """Calls a method. `then` gets its answer, or None and what went wrong."""
@@ -636,12 +636,12 @@ class Desktop(QObject):
 
     # How to start and stop from the settings of desktops that give no shortcuts to programs.
     LINES = {
-        "sway": "bindsym --no-repeat Ctrl+Shift+space exec voice-typing --toggle",
-        "i3": "bindsym Ctrl+Shift+space exec voice-typing --toggle",
-        "hyprland": "bind = CTRL SHIFT, space, exec, voice-typing --toggle",
-        "niri": 'Ctrl+Shift+Space repeat=false { spawn "voice-typing" "--toggle"; }',
-        "river": "riverctl map normal Control+Shift Space spawn 'voice-typing --toggle'",
-        "labwc": '<keybind key="C-S-space"><action name="Execute" command="voice-typing --toggle"/></keybind>',
+        "sway": "bindsym --no-repeat Ctrl+Shift+space exec cosquad-typing --toggle",
+        "i3": "bindsym Ctrl+Shift+space exec cosquad-typing --toggle",
+        "hyprland": "bind = CTRL SHIFT, space, exec, cosquad-typing --toggle",
+        "niri": 'Ctrl+Shift+Space repeat=false { spawn "cosquad-typing" "--toggle"; }',
+        "river": "riverctl map normal Control+Shift Space spawn 'cosquad-typing --toggle'",
+        "labwc": '<keybind key="C-S-space"><action name="Execute" command="cosquad-typing --toggle"/></keybind>',
     }
 
     def __init__(self, settings, clipboard):
@@ -668,7 +668,7 @@ class Desktop(QObject):
         if self.portal and not self.line:  # else the portal of another desktop may answer, whose shortcuts don't work in this one
             self.shortcut = PortalShortcut(self.portal)
             self.shortcut.changed.connect(self._shortcut_known)
-        self.line = self.line or "voice-typing --toggle"
+        self.line = self.line or "cosquad-typing --toggle"
         self.settings = settings
         self.asked = self.asking = False
 

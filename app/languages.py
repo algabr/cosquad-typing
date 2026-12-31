@@ -1,6 +1,6 @@
-"""The languages Voice Typing can recognize: their names, how well each works, and getting their files.
+"""The languages Cosquad Typing can recognize: their names, how well each works, and getting their files.
 
-A file ("pack") has one or more languages. It is downloaded once, checked, and kept in ~/.local/share/voice-typing/languages.
+A file ("pack") has one or more languages. It is downloaded once, checked, and kept in ~/.local/share/cosquad-typing/languages.
 """
 
 import collections
@@ -187,9 +187,9 @@ class Library(QObject):
         super().__init__()
         self.settings = settings
         data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-        self.folder = folder or os.path.join(data, "voice-typing", "languages")
+        self.folder = folder or os.path.join(data, "cosquad-typing", "languages")
         # Any copy of the files will do, since each has to have the right checksum.
-        self.source = source or os.environ.get("VOICE_TYPING_SOURCE") or SOURCE.format(revision=REVISION)
+        self.source = source or os.environ.get("COSQUAD_TYPING_SOURCE") or SOURCE.format(revision=REVISION)
         self.codes = []  # one of each language, in the order they were added
         for code in str(settings.value("languages", "") or "").split(","):
             if code in BASES and BASES[code] not in self.bases():
@@ -327,7 +327,7 @@ class Library(QObject):
         if self.network is None:
             self.network = QNetworkAccessManager(self)
         request = QNetworkRequest(QUrl(self.source.rstrip("/") + f"/{pack}.tzf.gz"))
-        request.setHeader(QNetworkRequest.KnownHeaders.UserAgentHeader, "voice-typing")
+        request.setHeader(QNetworkRequest.KnownHeaders.UserAgentHeader, "cosquad-typing")
         request.setTransferTimeout(30_000)  # without any data for this long
         if resumed:
             request.setRawHeader(b"Range", b"bytes=%d-" % self.received)
@@ -366,7 +366,7 @@ class Library(QObject):
         if error != QNetworkReply.NetworkError.NoError:
             errors = QNetworkReply.NetworkError
             if error in (errors.ContentNotFoundError, errors.ContentGoneError, errors.ContentAccessDenied):
-                return self._failed(tr("This file isn't offered any more. Update Voice Typing."))
+                return self._failed(tr("This file isn't offered any more. Update Cosquad Typing."))
             if error in (errors.OperationCanceledError, errors.TimeoutError):
                 return self._failed(tr("The connection was lost."), again=True)
             if reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute):

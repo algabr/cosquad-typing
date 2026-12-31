@@ -3,7 +3,7 @@ name = "voice-engine"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Speech recognition process behind Voice Typing, built on tinyasr"
+description = "Speech recognition process behind Cosquad Typing, built on tinyasr"
 
 [dependencies]
 tinyasr = { path = "../../tinyasr" }

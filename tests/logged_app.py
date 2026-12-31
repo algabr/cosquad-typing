@@ -1,4 +1,4 @@
-"""Runs the app and writes what it does to ~/events. Arguments: the folder of voice_typing.py, then the app's own."""
+"""Runs the app and writes what it does to ~/events. Arguments: the folder of cosquad_typing.py, then the app's own."""
 import gc
 import json
 import os
@@ -9,7 +9,7 @@ import time
 sys.dont_write_bytecode = True
 folder = sys.argv.pop(1)
 sys.path.insert(0, folder)
-import voice_typing as v  # noqa: E402
+import cosquad_typing as v  # noqa: E402
 
 out = open(os.path.expanduser("~/events"), "a", buffering=1)
 
@@ -29,7 +29,23 @@ def note(cls, name, what):
     setattr(cls, name, wrapped)
 
 
-note(v.Panel, "_ready", lambda p: ["ready"])
+class Clicks(v.QObject):
+    """Logs what the mouse does in the app's windows."""
+
+    def eventFilter(self, thing, event):
+        if event.type() == v.QEvent.Type.MouseButtonPress and thing.isWidgetType():
+            log("mouse", type(thing).__name__)
+        return False
+
+
+def ready(panel):
+    if not hasattr(panel, "clicks"):
+        panel.clicks = Clicks()
+        v.QApplication.instance().installEventFilter(panel.clicks)
+    return ["ready"]
+
+
+note(v.Panel, "_ready", ready)
 note(v.Panel, "_start", lambda p: ["start"])
 note(v.Panel, "_stop", lambda p: ["stop"])
 note(v.Panel, "say", lambda p, text, *_: ["say", text])
@@ -50,6 +66,6 @@ def break_connection(*_):
 
 
 signal.signal(signal.SIGUSR1, break_connection)
-v.__file__ = os.path.join(folder, "voice_typing.py")
+v.__file__ = os.path.join(folder, "cosquad_typing.py")
 sys.argv[0] = v.__file__
 sys.exit(v.main())

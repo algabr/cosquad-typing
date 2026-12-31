@@ -14,7 +14,7 @@ FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../app/languag
 
 
 def get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "voice-typing"})
+    request = urllib.request.Request(url, headers={"User-Agent": "cosquad-typing"})
     with urllib.request.urlopen(request, timeout=30) as reply:
         return json.load(reply)
 

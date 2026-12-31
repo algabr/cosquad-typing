@@ -14,7 +14,7 @@ import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 MODELS = os.path.realpath(os.environ.get("MODELS", HERE + "/../../tinyasr-models"))  # unpacked language packs
-APP = os.path.realpath(os.environ.get("APP", HERE + "/../app"))  # the folder of voice_typing.py
+APP = os.path.realpath(os.environ.get("APP", HERE + "/../app"))  # the folder of cosquad_typing.py
 CLIPS = HERE + "/clips/"
 SHORTCUT = "Control_L+Shift_L+space"
 
@@ -112,14 +112,14 @@ class Desk:
                  languages="en,ar", have=("en-ru-uk", "ar"), screen="1100x750", source=None):
         Desk.all.append(self)
         self.number, self.app_folder = number, app
-        self.home = tempfile.mkdtemp(prefix="voice-typing-test-")
+        self.home = tempfile.mkdtemp(prefix="cosquad-typing-test-")
         self.procs = []
         os.makedirs(self.home + "/run", mode=0o700)
         self.env = {"PATH": "/usr/bin:/bin", "HOME": self.home, "XDG_RUNTIME_DIR": self.home + "/run", "TMPDIR": self.home + "/run",
                     "DISPLAY": f":{number}", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "NO_AT_BRIDGE": "1", "GIO_USE_VFS": "local",
                     "GTK_USE_PORTAL": "0"}
         if source:
-            self.env["VOICE_TYPING_SOURCE"] = source
+            self.env["COSQUAD_TYPING_SOURCE"] = source
         self.outer = dict(self.env, DISPLAY=f":{number + 500}")
         screen = ["-screen", "0", screen + "x24", "-nolisten", "tcp"]
         if real_keyboard:
@@ -147,12 +147,12 @@ class Desk:
             time.sleep(0.6)
         until(lambda: "not found" not in self.run("xprop", "-root", "_NET_ACTIVE_WINDOW"))
         self.keys = Keys(f":{number + 500 if real_keyboard else number}")
-        os.makedirs(self.home + "/.config/voice-typing")
-        self.conf_file = self.home + "/.config/voice-typing/voice-typing.conf"
+        os.makedirs(self.home + "/.config/cosquad-typing")
+        self.conf_file = self.home + "/.config/cosquad-typing/cosquad-typing.conf"
         with open(self.conf_file, "w") as f:
             new = f'languages="{languages}"\nwelcomed=true\n' if languages else ""
             f.write(f"[General]\nstyle={style}\n{new}{conf}")
-        self.languages = self.home + "/.local/share/voice-typing/languages"
+        self.languages = self.home + "/.local/share/cosquad-typing/languages"
         os.makedirs(self.languages)
         for pack in have:
             os.symlink(f"{MODELS}/{pack}.tzf", f"{self.languages}/{pack}-{packs()[pack][1][:8]}.tzf")
@@ -176,7 +176,7 @@ class Desk:
     def start_app(self, *args, env=None):
         n = len(self.events())
         self.app = self.start("/usr/bin/python3", HERE + "/logged_app.py", self.app_folder, *args, env=env)
-        self.bar = self.window("--name", "^Voice Typing$")
+        self.bar = self.window("--name", "^Cosquad Typing$")
         assert not os.listdir(self.languages) or self.wait("ready", after=n), "the speech engine didn't load"
 
     def children(self, name):

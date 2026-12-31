@@ -7,7 +7,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.environ.get("APP", os.path.dirname(os.path.realpath(__file__)) + "/../app"))
-import voice_typing as v  # noqa: E402
+import cosquad_typing as v  # noqa: E402
 
 COMMANDS = [
     ('List all files.', 'list all files'),

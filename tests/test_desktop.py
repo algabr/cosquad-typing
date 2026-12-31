@@ -2,7 +2,7 @@
 """Tries the app on private desktops, three (or JOBS=n) at a time: test_desktop.py [name...]
 
 Needs Xvfb, Xephyr, xfwm4, xfce4-panel, xfce4-clipman, qterminal, firefox, chromium, xclip, imagemagick and pipewire with wireplumber; also tries xterm if it is there.
-APP=<folder of voice_typing.py> tests another copy, such as an unpacked package.
+APP=<folder of cosquad_typing.py> tests another copy, such as an unpacked package.
 """
 
 import glob
@@ -301,7 +301,12 @@ def stop_while_deleting(n):
 # ---------------------------------------------------------------- settings
 
 
-SETTINGS = "^Voice Typing settings$"
+SETTINGS = "^Cosquad Typing settings$"
+
+
+def saved(d, *wanted):
+    """One of these gets into the settings file."""
+    assert until(lambda: any(w in d.conf() for w in wanted), 5), (wanted, d.conf())
 
 
 def settings(n):
@@ -323,31 +328,31 @@ def settings(n):
     press("space")
     d.keys.tap("F9")
     time.sleep(0.3)
-    assert "shortcut=F9" in d.conf(), d.conf()
+    saved(d, "shortcut=F9")
     press("Tab", "space")
     press("Down", "Down", "Return")
-    assert "language=en" in d.conf(), d.conf()
-    login = d.home + "/.config/autostart/voice-typing.desktop"
+    saved(d, "language=en")
+    login = d.home + "/.config/autostart/cosquad-typing.desktop"
     press("Tab", "Tab", "space")
-    assert os.path.exists(login), "start at login"
+    assert until(lambda: os.path.exists(login), 5), "start at login"
     press("space")
-    assert not os.path.exists(login), "start at login, off"
+    assert until(lambda: not os.path.exists(login), 5), "start at login, off"
     press("Tab", "Right", "Right")
-    assert "bar=hidden" in d.conf(), d.conf()
+    saved(d, "bar=hidden")
     press("Tab", "Right")
-    assert "colours=light" in d.conf() or "colours=dark" in d.conf(), d.conf()
+    saved(d, "colours=light", "colours=dark")
     press(*["shift+Tab"] * 6, "Down", "Down", "Tab", "Down")
-    assert "style=fast" in d.conf(), d.conf()
+    saved(d, "style=fast")
     press("Down")
-    assert "style=end" in d.conf(), d.conf()
+    saved(d, "style=end")
     press("Tab", "space")
-    assert "terminal_style=false" in d.conf(), d.conf()
+    saved(d, "terminal_style=false")
     press("space")
     d.x("mousemove", "300", "300")
     press("Escape")
     assert not d.visible(SETTINGS), "Esc doesn't close the settings"
     d.activate(t)
-    assert until(lambda: not d.visible("^Voice Typing$"), 8), "the bar isn't hidden"
+    assert until(lambda: not d.visible("^Cosquad Typing$"), 8), "the bar isn't hidden"
     n = len(d.events())
     d.keys.tap(SHORTCUT)
     time.sleep(0.4)
@@ -356,23 +361,24 @@ def settings(n):
     d.keys.down("F9")
     playing = d.play("en.wav")
     time.sleep(1)
-    assert d.visible("^Voice Typing$"), "the bar isn't shown while recording"
+    assert d.visible("^Cosquad Typing$"), "the bar isn't shown while recording"
     playing.wait()
     d.keys.up("F9")
     r = d.wait("written", n)
     time.sleep(0.4)
     same("by the new shortcut", d.enter().strip(), r[3])
-    assert until(lambda: not d.visible("^Voice Typing$"), 9), "the bar isn't hidden again"
-    d.run("/usr/bin/python3", APP + "/voice_typing.py")
+    assert until(lambda: not d.visible("^Cosquad Typing$"), 9), "the bar isn't hidden again"
+    d.run("/usr/bin/python3", APP + "/cosquad_typing.py")
     time.sleep(5)
-    assert d.visible("^Voice Typing$"), "a second start doesn't bring the bar back"
+    assert d.visible("^Cosquad Typing$"), "a second start doesn't bring the bar back"
 
 
 def clicker(d, w):
-    """Clicks at places inside the window."""
+    """Clicks at places inside the window, as if its side list had its smallest width."""
+    wider = d.geometry(w)[2] - 880
     info = d.run("xwininfo", "-id", w)
     left, top = (int(next(line for line in info.split("\n") if f"Absolute upper-left {a}" in line).split()[-1]) for a in "XY")
-    return lambda x, y: (d.x("mousemove", str(left + x), str(top + y), "click", "1"), time.sleep(0.4))
+    return lambda x, y: (d.x("mousemove", str(left + x + (wider if x > 188 else 0)), str(top + y), "click", "1"), time.sleep(0.4))
 
 
 def settings_by_mouse(n):
@@ -385,18 +391,18 @@ def settings_by_mouse(n):
     click(680, 245)
     d.x("key", "Down", "Down", "Down", "Return")
     time.sleep(0.4)
-    assert "language=ar" in d.conf(), d.conf()
+    saved(d, "language=ar")
     click(787, 454)
-    assert "colours=light" in d.conf(), d.conf()
+    saved(d, "colours=light")
     click(80, 176)
     click(480, 260)  # anywhere on the card
-    assert "style=fast" in d.conf(), d.conf()
+    saved(d, "style=fast")
     click(480, 456)  # anywhere on the row
-    assert "terminal_style=false" in d.conf(), d.conf()
+    saved(d, "terminal_style=false")
     d.button("language")
     d.x("key", "Down", "Return")
     time.sleep(0.4)
-    assert "language=auto" in d.conf(), d.conf()
+    saved(d, "language=auto")
     d.button("left")
     assert until(lambda: not d.visible(SETTINGS), 3), "a second click on the button doesn't close the settings"
     r = d.dictate("en.wav")
@@ -438,23 +444,23 @@ def app_language(n):
     """Changes the language of the app's own pages while it runs."""
     d = Desk(n, "careful")
     d.button("left")
-    titles = lambda: [d.x("getwindowname", w) for w in d.x("search", "--onlyvisible", "--class", "voice").split()]
+    titles = lambda: [d.x("getwindowname", w) for w in d.x("search", "--onlyvisible", "--class", "cosquad").split()]
     d.window("--name", SETTINGS)
     time.sleep(0.5)
-    for name, title in (("ar", "إعدادات الكتابة بالصوت"), ("zh", "语音输入设置"), ("es", "Ajustes de Voice Typing"), ("en", None)):
+    for name, title in (("ar", "إعدادات Cosquad Typing"), ("zh", "Cosquad Typing 设置"), ("es", "Ajustes de Cosquad Typing"), ("en", None)):
         d.x("key", *["Tab"] * 7)  # to the last control of the page
         time.sleep(0.2)
         d.x("key", "space")
         time.sleep(0.4)
         d.x("key", *["Down"] * (2 + ["en", "ar", "zh", "es"].index(name)), "Return")  # the first is Automatic
         assert until(lambda: f"app_language={name}" in d.conf(), 3), (name, d.conf())
-        assert until(lambda: (title or "Voice Typing settings") in titles(), 4), (name, titles())
+        assert until(lambda: (title or "Cosquad Typing settings") in titles(), 4), (name, titles())
         time.sleep(0.6)
         if name == "ar":
             d.terminal()
             r = d.dictate("ar.wav")
             same("the line", d.enter(), r["text"] + " ")
-            d.activate(next(w for w in d.x("search", "--onlyvisible", "--class", "voice").split() if d.geometry(w)[2] > 600))
+            d.activate(next(w for w in d.x("search", "--onlyvisible", "--class", "cosquad").split() if d.geometry(w)[2] > 600))
 
 
 def recent_and_panel(n):
@@ -479,17 +485,18 @@ def recent_and_panel(n):
     time.sleep(0.4)
 
     def icon():
-        """Where the panel shows the icon: the middle of the last blue. An open window has a blue icon there too, more to the left."""
+        """Where the panel shows the icon: the middle of the last blue or green. An open window has one there too, more to the left."""
         row = sp.run(["import", "-window", "root", "-crop", "1100x1+0+7", "-depth", "8", "rgb:-"], env=d.env, capture_output=True).stdout
-        blue = [x for x in range(len(row) // 3) if row[3 * x:3 * x + 3] == bytes((0x2F, 0x6F, 0xDE))]
-        blue = [x for x in blue if x > blue[-1] - 20]
+        ours = lambda red, green, blue: red < 0x38 and 0x66 < green < 0xAA and 0x9C < blue < 0xE6
+        blue = [x for x in range(len(row) // 3) if ours(*row[3 * x:3 * x + 3])]
+        blue = [x for x in blue if x > blue[-1] - 24]
         return blue and str(sum(blue) // len(blue))
 
     for wanted in (False, True):
         d.x("mousemove", until(icon, 8) or "0", "14", "click", "1")
-        until(lambda: d.visible("^Voice Typing$") == wanted, 5)
+        until(lambda: d.visible("^Cosquad Typing$") == wanted, 5)
         time.sleep(1.5)  # or the next click makes a double click
-        same("the bar after a click on its icon", d.visible("^Voice Typing$"), wanted)
+        same("the bar after a click on its icon", d.visible("^Cosquad Typing$"), wanted)
     same("the window in use", d.x("getactivewindow"), t)
 
 
@@ -647,6 +654,37 @@ def from_an_older_version(n):
     same("the line", d.enter(), r["text"] + " ")
 
 
+def from_voice_typing(n):
+    """The app's old name: the first start ends the old app and takes over its settings, languages and start at login."""
+    d = Desk(n, "fast", 'keys_allowed=old\nshortcut=F9\nwords="[[\\"cabbage\\", \\"CABBAGE\\"]]"\n', start=False)
+    new, old = (d.home + "/.config/" + name for name in ("cosquad-typing", "voice-typing"))
+    os.rename(new, old)
+    os.rename(old + "/cosquad-typing.conf", old + "/voice-typing.conf")
+    os.rename(d.home + "/.local/share/cosquad-typing", d.home + "/.local/share/voice-typing")
+    os.makedirs(d.home + "/.config/autostart")
+    with open(d.home + "/.config/autostart/voice-typing.desktop", "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Voice Typing\nExec=voice-typing\n")
+    before = d.start("/usr/bin/python3", "-c", "import os, socket, time\ns = socket.socket(socket.AF_UNIX)\n"
+                     "s.bind(f'{os.environ[\"TMPDIR\"]}/voice-typing-{os.getuid()}')\ns.listen()\ntime.sleep(60)")  # stands for the old app
+    time.sleep(1)
+    n = len(d.events())
+    d.app = d.start("/usr/bin/python3", HERE + "/logged_app.py", APP)
+    d.bar = d.window("--name", "^Cosquad Typing$")
+    assert d.wait("ready", after=n), "the languages weren't taken over"
+    same("the old app", before.poll(), -signal.SIGTERM)
+    same("the old folders", [f for f in (old, d.home + "/.local/share/voice-typing") if os.path.exists(f)], [])
+    same("the start at login", os.listdir(d.home + "/.config/autostart"), ["cosquad-typing.desktop"])
+    assert "shortcut=F9" in d.conf() and "CABBAGE" in d.conf() and "keys_allowed" not in d.conf(), d.conf()
+    d.terminal()
+    d.keys.tap("F9")
+    d.play("en.wav").wait()
+    d.keys.tap("F9")
+    written = d.wait("written", n)
+    assert written and "CABBAGE" in written[3] and not written[2], written
+    time.sleep(1)
+    same("the line", d.enter(), written[3] + " ")
+
+
 def damaged_language(n):
     server = PackServer(1)
     d = Desk(n, source=server.url, start=False)
@@ -676,7 +714,7 @@ def silence(n):
     d.wait("written")
     assert "No sound" in d.said()[-1], d.said()
     same("the line and the clipboard", (d.enter(), d.clipboard()), ("", "old"))
-    run = lambda *a: sp.run(["/usr/bin/python3", APP + "/voice_typing.py", *a], env=d.env, capture_output=True, text=True, timeout=10)
+    run = lambda *a: sp.run(["/usr/bin/python3", APP + "/cosquad_typing.py", *a], env=d.env, capture_output=True, text=True, timeout=10)
     run("--toggle")
     assert until(lambda: d.children("pw-record"), 3), "--toggle doesn't record"
     d.play("en.wav").wait()
@@ -712,7 +750,7 @@ def shortcut_taken(n):
     d.start_app()
     assert until(lambda: any("another app uses it" in s for s in d.said()), 3), d.said()
     env = {k: v for k, v in d.env.items() if k != "DISPLAY"}
-    out = sp.run(["/usr/bin/python3", APP + "/voice_typing.py"], env=env, capture_output=True, text=True).stderr
+    out = sp.run(["/usr/bin/python3", APP + "/cosquad_typing.py"], env=env, capture_output=True, text=True).stderr
     assert "needs a desktop" in out, out
 
 
@@ -750,7 +788,7 @@ def engine_crash(n):
 
 
 def update(n):
-    copy = f"/tmp/voice-typing-update-{os.getpid()}"
+    copy = f"/tmp/cosquad-typing-update-{os.getpid()}"
     os.makedirs(copy)
     try:
         for name in ("voice-engine", "models"):
@@ -760,14 +798,14 @@ def update(n):
             os.symlink(os.path.realpath(source), f"{copy}/{name}")
         for file in glob.glob(APP + "/*.py"):
             shutil.copy(file, copy)
-        file = copy + "/voice_typing.py"
-        shutil.copy(APP + "/voice_typing.py", file)
+        file = copy + "/cosquad_typing.py"
+        shutil.copy(APP + "/cosquad_typing.py", file)
         d = Desk(n, app=copy)
         d.terminal()
         engine = d.children("voice-engine")
 
         def install():
-            shutil.copy(APP + "/voice_typing.py", file + ".new")
+            shutil.copy(APP + "/cosquad_typing.py", file + ".new")
             os.rename(file + ".new", file)  # as dpkg does it
 
         r = d.dictate("en.wav", during=install, at=0.5)
@@ -793,7 +831,7 @@ TESTS = {
     "changing-windows": changing_windows, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
     "my-words": my_words, "recent-and-panel": recent_and_panel, "silence": silence, "no-microphone": no_microphone,
     "shortcut-taken": shortcut_taken, "small-shape": small_shape, "languages": languages, "welcome": welcome, "app-language": app_language, "welcome-closed": welcome_closed,
-    "from-an-older-version": from_an_older_version, "damaged-language": damaged_language, "slow-tap": slow_tap, "engine-crash": engine_crash, "update": update,
+    "from-an-older-version": from_an_older_version, "from-voice-typing": from_voice_typing, "damaged-language": damaged_language, "slow-tap": slow_tap, "engine-crash": engine_crash, "update": update,
 }
 
 

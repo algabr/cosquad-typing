@@ -15,7 +15,7 @@ import texts as t  # noqa: E402
 def used():
     """The texts given to tr() and later(), with their places."""
     found = {}
-    for file in ("voice_typing.py", "languages.py"):
+    for file in ("cosquad_typing.py", "languages.py"):
         with open(f"{APP}/{file}") as f:
             tree = ast.parse(f.read())
         for n in ast.walk(tree):

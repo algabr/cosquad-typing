@@ -1,14 +1,16 @@
 [Desktop Entry]
 Type=Application
-Name=Voice Typing
-Name[ar]=الكتابة بالصوت
-Name[zh_CN]=语音输入
+Name=Cosquad Typing
+GenericName=Voice typing
+GenericName[ar]=الكتابة بالصوت
+GenericName[zh_CN]=语音输入
+GenericName[es]=Escritura por voz
 Comment=Speak, and the text goes where your cursor is
 Comment[ar]=تكلّم، ويُكتب النص حيث يوجد المؤشر
 Comment[zh_CN]=说话，文字就会出现在光标处
 Comment[es]=Habla, y el texto aparece donde está tu cursor
-Exec=voice-typing
-Icon=voice-typing
+Exec=cosquad-typing
+Icon=cosquad-typing
 Categories=Utility;Accessibility;
-Keywords=speech;dictation;microphone;transcribe;
+Keywords=voice;typing;speech;dictation;microphone;transcribe;
 StartupNotify=false

@@ -165,7 +165,7 @@ class User:
         self.move(x - 2, y - 2)  # some only notice the pointer in a new window when it moves there
         self.move(x, y)
         self.button(True)
-        spin(0.07)  # as people do: after a shorter click on the empty desktop, GNOME ignores the pointer
+        spin(0.07)  # as people do
         self.button(False)
 
 
@@ -174,26 +174,28 @@ class WaylandDesk:
 
     def __init__(self, kind, conf="", languages="en,ar", have=("en-ru-uk", "ar"), start=True):
         self.kind, self.procs = kind, []
-        self.home = tempfile.mkdtemp(prefix="voice-typing-test-")
+        self.home = tempfile.mkdtemp(prefix="cosquad-typing-test-")
         self.config = self.home + "/.config"
-        for folder in ("/run", "/bin", "/.config/voice-typing", "/.config/labwc", "/.cache", "/.local/share/applications"):
+        for folder in ("/run", "/bin", "/.config/cosquad-typing", "/.config/labwc", "/.cache", "/.local/share/applications"):
             os.makedirs(self.home + folder, mode=0o700)
         self.env = {"PATH": f"{self.home}/bin:/usr/bin:/bin", "HOME": self.home, "XDG_RUNTIME_DIR": self.home + "/run", "TMPDIR": self.home + "/run",
                     "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "XDG_SESSION_TYPE": "wayland", "LIBGL_ALWAYS_SOFTWARE": "1",
                     "DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"], "GSETTINGS_BACKEND": "keyfile"}
-        with open(self.home + "/bin/voice-typing", "w") as f:
-            f.write(f'#!/bin/sh\nexec python3 {APP}/voice_typing.py "$@"\n')
-        os.chmod(self.home + "/bin/voice-typing", 0o755)
-        shutil.copy(HERE + "/../packaging/voice-typing.desktop", self.home + "/.local/share/applications")
+        with open(self.home + "/bin/cosquad-typing", "w") as f:
+            f.write(f'#!/bin/sh\nexec python3 {APP}/cosquad_typing.py "$@"\n')
+        os.chmod(self.home + "/bin/cosquad-typing", 0o755)
+        shutil.copy(HERE + "/../packaging/cosquad-typing.desktop", self.home + "/.local/share/applications")
         self._start_desktop()
         for name in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"):
             os.environ[name] = self.env[name]
         sp.run(["dbus-update-activation-environment", *(f"{k}={v}" for k, v in self.env.items() if k != "DBUS_SESSION_BUS_ADDRESS")],
                env=self.env, stderr=sp.DEVNULL)
         self.user = User(self)
-        if kind == "gnome":
-            spin(1.5)
+        if kind == "gnome":  # until its login animation is over, an invisible sheet takes all clicks; Esc in between leaves it there
+            assert spin(30, lambda: self._shell("Main.layoutManager._startingUp") == "false"), "GNOME doesn't get ready"
+            spin(0.5)
             self.user.tap("esc")  # leaves the overview
+            assert spin(9, lambda: self._shell("Main.overview.visible") == "false"), "the overview stays"
         self.start("pipewire")
         time.sleep(0.7)
         self.start("wireplumber")
@@ -201,10 +203,10 @@ class WaylandDesk:
         self.run("pw-cli", "create-node", "adapter", "{ factory.name=support.null-audio-sink node.name=vmic "
                  "media.class=Audio/Duplex object.linger=true audio.position=[MONO] }")
         time.sleep(0.6)
-        self.conf_file = self.config + "/voice-typing/voice-typing.conf"
+        self.conf_file = self.config + "/cosquad-typing/cosquad-typing.conf"
         with open(self.conf_file, "w") as f:
             f.write("[General]\n" + (f'languages="{languages}"\nwelcomed=true\n' if languages else "") + conf)
-        folder = self.home + "/.local/share/voice-typing/languages"
+        folder = self.home + "/.local/share/cosquad-typing/languages"
         os.makedirs(folder)
         for pack in have:
             os.symlink(f"{MODELS}/{pack}.tzf", f"{folder}/{pack}-{packs()[pack][1][:8]}.tzf")
@@ -308,15 +310,19 @@ class WaylandDesk:
         return [e[2] for e in self.events()[after:] if e[1] == "say" and e[2]]
 
     def window(self, title):
-        """Where a window of the app is, and its size."""
-        for window in self.run("xdotool", "search", "--onlyvisible", "--class", "voice-typing").split():  # GNOME's frames have the same title
+        """Where a window of the app is, and its size. It may take a while to open."""
+        found = []
+        assert spin(12, lambda: found.extend(self._window(title) or ()) or found), f"no window {title}"
+        return found
+
+    def _window(self, title):
+        for window in self.run("xdotool", "search", "--onlyvisible", "--class", "cosquad-typing").split():  # GNOME's frames have the same title
             about = self.run("xwininfo", "-id", window)
             if f'"{title}"' in about:
                 return [int(line.split()[-1]) for word in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height") for line in about.split("\n") if word in line]
-        raise AssertionError(f"no window {title}")
 
     def bar(self):
-        return self.window("Voice Typing")[:2]
+        return self.window("Cosquad Typing")[:2]
 
     def conf(self):
         with open(self.conf_file) as f:
@@ -328,7 +334,7 @@ class WaylandDesk:
     def click_until(self, event, places=None):
         """Answers a question of the desktop. Its window may take a while to come."""
         n = len(self.events())
-        if self.kind == "gnome":  # its question ignores the mouse for good if somebody clicks at the moment it opens
+        if self.kind == "gnome":
             assert spin(20, self._question), f"no question: {event}"
         for _ in range(16):
             spin(1.5)
@@ -341,13 +347,16 @@ class WaylandDesk:
             self.user.move(80, 600)  # a button that was just appearing may not notice the pointer otherwise
         raise AssertionError(f"the desktop has no answer: {event}")
 
+    def _shell(self, code):
+        """What GNOME answers to a line of its own language."""
+        spin(0.2)
+        return self.user.bus.call_sync("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "Eval", self.user.V("(s)", (code,)),
+                                       None, 0, 9000, None).unpack()[1]
+
     def _question(self):
         """Is a window of GNOME's own open?"""
-        code = "global.get_window_actors().map(a => a.meta_window.get_wm_class()).join()"
-        answer = self.user.bus.call_sync("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "Eval", self.user.V("(s)", (code,)), None, 0, 9000, None)
-        self.windows = answer.unpack()[1]
-        spin(0.2)
-        return any(name in self.windows for name in ("GlobalShortcutsProvider", "portal"))
+        windows = self._shell("global.get_window_actors().map(a => a.meta_window.get_wm_class()).join()")
+        return any(name in windows for name in ("GlobalShortcutsProvider", "portal"))
 
     def allow(self, typing=True):
         """Says yes to the questions of the desktop, or no to the second one."""

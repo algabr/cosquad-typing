@@ -1,4 +1,4 @@
-# Voice Typing
+# Cosquad Typing
 
 Speak, and the text goes where your cursor is: a terminal, a browser or any other app. It knows 73 languages. Each one is
 downloaded once (30 to 40 MB); after that everything runs on this computer, without internet. Recordings are never saved,
@@ -6,14 +6,14 @@ and the microphone is open only while you record or test it.
 
 ## Use
 
-1. Start **Voice Typing** from the applications menu. The first time, a window helps you to choose your language, test the
+1. Start **Cosquad Typing** from the applications menu. The first time, a window helps you to choose your language, test the
    microphone and say a first sentence. Then a small bar stays on top of the other windows.
 2. Click where the text should go.
 3. **Hold Ctrl+Shift+Space while you speak**, and let go to finish. Or tap it to start and tap it again to finish. A click
-   on the microphone in the bar does the same.
+   on the logo in the bar does the same.
 4. The text appears at your cursor. Enter is never pressed for you.
 
-The bar: **microphone** (red while recording) | **status** | **language** | **settings** | **quit**. While you record, the last
+The bar: **logo** (records; red while recording) | **status** | **language** | **settings** | **quit**. While you record, the last
 two are **finish** (✓) and **cancel** (✕), which takes the text away again. Drag the bar to move it. Right-click it for a
 quick menu.
 
@@ -56,7 +56,7 @@ texts**.
   same from outside.
 - **Shortcut:** click **Change** and press the new keys.
 - **Recent texts** has the last 10, to copy again; they are forgotten when you quit.
-- **The bar's shape** (page General): the whole bar, only a round **microphone** that opens when you point at it, or nothing
+- **The bar's shape** (page General): the whole bar, only the round **logo** that opens when you point at it, or nothing
   until you record. The icon in your panel shows or hides the bar.
 - **Colours:** dark, light, or automatic, like your desktop.
 - **Language of the app:** its pages and messages are in English, Arabic, Chinese or Spanish. Automatic follows your system.
@@ -85,11 +85,14 @@ your keys and windows, so a few things are different:
 
 ## Install, update and remove
 
-    sudo apt install ./voice-typing_0.8.0_amd64.deb
-    sudo apt remove voice-typing
+    sudo apt install ./cosquad-typing_0.9.0_amd64.deb
+    sudo apt remove cosquad-typing
+
+Until 0.8, this app was called Voice Typing. The new package replaces the old one, and the first start of Cosquad Typing takes
+over your settings, words and languages. Start it once yourself, also if the old one started when you logged in.
 
 The app restarts itself a few seconds after an update. The first start after an update from 0.5 or older downloads English
-and Arabic once, because they are no longer part of the package. The languages are in `~/.local/share/voice-typing`.
+and Arabic once, because they are no longer part of the package. The languages are in `~/.local/share/cosquad-typing`.
 
 ## Build
 

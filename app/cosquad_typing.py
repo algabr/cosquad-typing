@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Voice Typing: hold or tap a shortcut, or click a small bar, speak, and the text goes where your cursor is.
+"""Cosquad Typing: hold or tap a shortcut, or click a small bar, speak, and the text goes where your cursor is.
 
 Everything runs on this computer: pw-record hears the microphone, voice-engine recognizes the speech, and xdotool
 presses the keys that write the text. Recordings are never saved. Works on X11 and, with wayland.py, on Wayland desktops.
@@ -13,7 +13,7 @@ if __name__ == "__main__" and sys.argv[1:] == ["--toggle"]:  # a shortcut of the
     import tempfile
     try:
         with socket.socket(socket.AF_UNIX) as s:
-            s.connect(f"{tempfile.gettempdir()}/voice-typing-{os.getuid()}")
+            s.connect(f"{tempfile.gettempdir()}/cosquad-typing-{os.getuid()}")
             s.sendall(b"toggle")
         sys.exit()
     except OSError:
@@ -28,9 +28,11 @@ import math
 import os
 import re
 import signal
+import socket as python_socket
 import string
 import struct
 import subprocess
+import tempfile
 import time
 import unicodedata
 from difflib import SequenceMatcher
@@ -48,7 +50,8 @@ from texts import EXAMPLES, NAMES, later, texts, tr
 from wayland import Desktop, Held
 from languages import BASES, LANGUAGES, Library, find, megabytes, quality
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
+NAME = "Cosquad Typing"  # the same in every language
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_SHORTCUT = "Ctrl+Shift+Space"
 STYLES = {  # the title, what it means, the short title
@@ -61,7 +64,7 @@ MAX_SECONDS = 600
 EXAMPLE_STEPS, EXAMPLE_FINISH = 18, 8
 HOLD_MS = 500  # a shortcut held for longer than this is a hold, not a tap
 RECENT = 10
-AUTOSTART = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart", "voice-typing.desktop")
+AUTOSTART = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart", "cosquad-typing.desktop")
 SAMPLE_RATE = 16000
 
 # How to paste, by window class. Terminals keep Ctrl+V for themselves.
@@ -1219,7 +1222,7 @@ class Engine(QObject):
 
     def _error(self, e):
         if e == QProcess.ProcessError.FailedToStart:
-            self.failed.emit(tr("The speech engine is missing. Reinstall Voice Typing."))
+            self.failed.emit(tr("The speech engine is missing. Reinstall Cosquad Typing."))
 
     def _ended(self):
         self.is_ready = False
@@ -1250,7 +1253,7 @@ class Recorder(QObject):
         self.process.finished.connect(self._ended)
         self.process.errorOccurred.connect(self._error)
         self.process.start("pw-record", ["--raw", "--format", "s16", "--rate", str(SAMPLE_RATE), "--channels", "1",
-                                         "--latency", "50ms", "-P", "{ application.name = \"Voice Typing\" }", "-"])
+                                         "--latency", "50ms", "-P", "{ application.name = \"Cosquad Typing\" }", "-"])
 
     def stop(self):
         # A moment more, so that the last word isn't cut.
@@ -1417,24 +1420,34 @@ def drawn_icon(paint, size=64):
     return QIcon(pixmap)
 
 
-def draw_microphone(p):
-    """In white, in the middle of 64 x 64."""
+BRAND = "#2f6fde", "#0fa3a3"  # from the upper left to the lower right
+
+
+def brand_colours(size, red=False, lighter=100):
+    shade = QLinearGradient(0, 0, size, size)
+    for at, colour in enumerate((QColor(theme["red"]).lighter(112), theme["red"]) if red else BRAND):
+        shade.setColorAt(at, QColor(colour).lighter(lighter))
+    return shade
+
+
+def draw_logo(p):
+    """The logo without its ground, in 64 x 64: a C, with a microphone in it and a text cursor in its opening. As in cosquad-typing.svg."""
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor("white"), 7, cap=Qt.PenCapStyle.RoundCap))
+    p.drawArc(QRectF(12, 12, 40, 40), 46 * 16, 268 * 16)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("white"))
-    p.drawRoundedRect(QRectF(25, 11, 14, 26), 7, 7)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor("white"), 4, cap=Qt.PenCapStyle.RoundCap))
-    p.drawArc(QRectF(18, 16, 28, 28), 180 * 16, 180 * 16)
-    p.drawLine(32, 44, 32, 52)
-    p.drawLine(24, 53, 40, 53)
+    p.drawRoundedRect(QRectF(26.5, 21, 11, 22), 5.5, 5.5)
+    p.setBrush(QColor("#ffd166"))
+    p.drawRoundedRect(QRectF(50.5, 23.5, 5, 17), 2.5, 2.5)
 
 
-def microphone_icon(color):
+def logo_icon(red=False):
     def paint(p):
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(color))
-        p.drawRoundedRect(0, 0, 64, 64, 14, 14)
-        draw_microphone(p)
+        p.setBrush(brand_colours(64, red))
+        p.drawRoundedRect(0, 0, 64, 64, 15, 15)
+        draw_logo(p)
 
     return drawn_icon(paint)
 
@@ -1487,7 +1500,7 @@ def line_icon(kind, color=None):
 
 
 class Logo(QAbstractButton):
-    """The round microphone. Blue: ready. Red, with a ring that follows the voice: recording. With a moving arc: busy.
+    """The round logo, which is also the button to record. Blue: ready. Red, with a ring that follows the voice: recording. With a moving arc: busy.
 
     Dragging it moves the bar, since in the small shape there is nothing else to take hold of.
     """
@@ -1526,28 +1539,23 @@ class Logo(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         middle, radius = QPointF(self.SIZE / 2, self.SIZE / 2), 15.0
-        colour = QColor(theme["red" if self.mode == "recording" else "accent"])
+        recording = self.mode == "recording"
         p.setPen(Qt.PenStyle.NoPen)
-        if self.mode == "recording":
-            ring = QColor(colour)
+        if recording:
+            ring = QColor(theme["red"])
             ring.setAlphaF(0.35)
             p.setBrush(ring)
             p.drawEllipse(middle, radius + 4 * self.level, radius + 4 * self.level)
-        if self.underMouse() and self.isEnabled():
-            colour = colour.lighter(112)
-        shade = QLinearGradient(0, 4, 0, self.SIZE - 4)
-        shade.setColorAt(0, colour.lighter(118))
-        shade.setColorAt(1, colour)
-        p.setBrush(shade)
+        p.setBrush(brand_colours(self.SIZE, recording, 112 if self.underMouse() and self.isEnabled() else 100))
         p.drawEllipse(middle, radius, radius)
         if self.mode == "busy":
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(theme["focus"]), 2.6, cap=Qt.PenCapStyle.RoundCap))
             start, length = (90, -360 * self.fraction) if self.fraction is not None else (self.angle, 100)
             p.drawArc(QRectF(2, 2, self.SIZE - 4, self.SIZE - 4), int(start * 16), int(length * 16))
-        p.translate(self.SIZE / 2 - 10.5, self.SIZE / 2 - 10.5)
-        p.scale(21 / 64, 21 / 64)
-        draw_microphone(p)
+        p.translate(self.SIZE / 2 - 12.5, self.SIZE / 2 - 12.5)
+        p.scale(25 / 64, 25 / 64)
+        draw_logo(p)
 
     def enterEvent(self, e):
         self.update()
@@ -1877,7 +1885,7 @@ class GeneralPage(Page):
         self.column.addWidget(Box(
             Row(tr("Language you speak"), tr("For short phrases, better choose it than leave it to Automatic."), both),
             Row(tr("Start when I log in"), tr("The app is ready as soon as you open your computer."), self.login)))
-        self.shape = choices((("full", tr("Whole bar")), ("mini", tr("Microphone")), ("hidden", tr("Nothing"))), panel.set_shape)
+        self.shape = choices((("full", tr("Whole bar")), ("mini", tr("Logo")), ("hidden", tr("Nothing"))), panel.set_shape)
         self.colours = choices((("auto", tr("Automatic")), ("dark", tr("Dark")), ("light", tr("Light"))), panel.set_colours)
         self.column.addWidget(Box(
             Row(tr("When I'm not recording, show"), tr("Click the icon in your panel to hide or show it."), self.shape),
@@ -1939,9 +1947,7 @@ class GeneralPage(Page):
     def _start_at_login(self, on):
         try:
             if on:
-                os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
-                with open(AUTOSTART, "w") as f:
-                    f.write("[Desktop Entry]\nType=Application\nName=Voice Typing\nIcon=voice-typing\nExec=voice-typing\nTryExec=voice-typing\n")
+                start_at_login()
             elif os.path.exists(AUTOSTART):
                 os.remove(AUTOSTART)
         except OSError as e:
@@ -2107,7 +2113,7 @@ class LanguageList(QWidget):
         column.addWidget(self.area, 1)
         self.yours, self.more = label(tr("Your languages"), "section"), label(tr("Add a language"), "section")
         self.tip = label(tr("Automatic is most reliable with 2 or 3 languages. Each one also needs about 50 MB of memory."), "about", wrap=True)
-        self.none = label(tr("Not found. Voice Typing knows {count} languages: try the English name.", count=len(LANGUAGES)), "about", wrap=True)
+        self.none = label(tr("Not found. Cosquad Typing knows {count} languages: try the English name.", count=len(LANGUAGES)), "about", wrap=True)
         self.rows = {base: LanguageRow(panel, language) for base, language in LANGUAGES.items()}
         system = [name.replace("_", "-").split("-")[0].lower() for name in QLocale.system().uiLanguages()]
         self.first = [base for base in dict.fromkeys([*([texts.lang] if texts.lang != "en" else []), *system, "en"]) if base in LANGUAGES]  # what the user is likely to look for
@@ -2268,7 +2274,7 @@ class WordsPage(Page):
         self.last.setPlainText(recent[0] if recent else "")
         self.result.setText(
             tr("Tip: click the first box, then hold {shortcut} and say it. You see exactly what the app writes.", shortcut=self.panel.shortcut)
-            if self.panel.shortcut else tr("Tip: click the first box, then click the microphone and say it. You see exactly what the app writes."))
+            if self.panel.shortcut else tr("Tip: click the first box, then click the logo in the bar and say it. You see exactly what the app writes."))
 
     def _fill(self):
         empty(self.rows)
@@ -2374,8 +2380,8 @@ class SettingsWindow(QDialog):
     def __init__(self, panel):
         super().__init__(None, Qt.WindowType.Window)
         self.panel = panel
-        self.setWindowTitle(tr("Voice Typing settings"))
-        self.setWindowIcon(microphone_icon(theme["accent"]))
+        self.setWindowTitle(tr("Cosquad Typing settings"))
+        self.setWindowIcon(logo_icon())
         both = QHBoxLayout(self)
         both.setContentsMargins(0, 0, 0, 0)
         both.setSpacing(0)
@@ -2386,10 +2392,10 @@ class SettingsWindow(QDialog):
         menu.setSpacing(4)
         top = QHBoxLayout()
         logo = QLabel()
-        logo.setPixmap(microphone_icon(theme["accent"]).pixmap(30, 30))
+        logo.setPixmap(logo_icon().pixmap(30, 30))
         top.addSpacing(6)
         top.addWidget(logo)
-        top.addWidget(label(tr("Voice Typing"), "name"), 1)
+        top.addWidget(label(NAME, "name"), 1)
         menu.addLayout(top)
         menu.addSpacing(16)
         self.stack = QStackedWidget()
@@ -2420,7 +2426,9 @@ class SettingsWindow(QDialog):
         font = self.buttons["general"].font()  # the chosen one is bold
         font.setPixelSize(14)
         font.setBold(True)
-        self.side.setFixedWidth(max(188, 78 + max(QFontMetrics(font).horizontalAdvance(b.text()) for b in self.buttons.values())))
+        widest = 78 + max(QFontMetrics(font).horizontalAdvance(b.text()) for b in self.buttons.values())
+        font.setPixelSize(15)
+        self.side.setFixedWidth(max(188, widest, 72 + QFontMetrics(font).horizontalAdvance(NAME)))
 
     def show_page(self, name):
         self.page = name
@@ -2441,17 +2449,17 @@ class Welcome(QDialog):
     def __init__(self, panel):
         super().__init__(None, Qt.WindowType.Window)
         self.panel, self.library = panel, panel.library
-        self.setWindowTitle(tr("Welcome to Voice Typing"))
-        self.setWindowIcon(microphone_icon(theme["accent"]))
+        self.setWindowTitle(tr("Welcome to Cosquad Typing"))
+        self.setWindowIcon(logo_icon())
         self.setObjectName("welcome")
         column = QVBoxLayout(self)
         column.setContentsMargins(30, 24, 30, 20)
         column.setSpacing(14)
         top = QHBoxLayout()
         logo = QLabel()
-        logo.setPixmap(microphone_icon(theme["accent"]).pixmap(30, 30))
+        logo.setPixmap(logo_icon().pixmap(30, 30))
         top.addWidget(logo)
-        top.addWidget(label(tr("Voice Typing"), "name"), 1)
+        top.addWidget(label(NAME, "name"), 1)
         self.steps = []
         for i, name in enumerate((tr("Language"), tr("Microphone"), tr("Try it"))):
             step = label(f"{i + 1}  {name}", "step")
@@ -2554,7 +2562,7 @@ class Welcome(QDialog):
         self.keys.show_keys(shortcut)
         self.keys.setVisible(bool(shortcut) or not self.panel.desktop)
         self.how.setText(tr("Click in the box, hold these keys while you speak, and let go to finish:") if shortcut else
-                         tr("Click in the box, then click the microphone in the bar and speak. Click it again to finish."))
+                         tr("Click in the box, then click the logo in the bar and speak. Click it again to finish."))
 
     def _next(self):
         if self.step < 2:
@@ -2657,7 +2665,7 @@ class Panel(QWidget):
         self.desktop = desktop  # on Wayland
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setWindowTitle("Voice Typing")
+        self.setWindowTitle(NAME)
         self.settings = settings
         self.state = "idle"  # idle, recording, finishing
         self.recent = []  # the latest texts, newest first; kept in memory only
@@ -2746,7 +2754,7 @@ class Panel(QWidget):
             held = [name for name, bit in (("CTRL", CONTROL), ("ALT", ALT), ("SHIFT", SHIFT), ("LOGO", SUPER)) if mask & bit]
             self.desktop.ask("+".join([*held, key]), tr("Speak"))
             if self.desktop.asking:
-                self.say(tr("Your desktop asks two things: may Voice Typing use this shortcut, and may it type for you? Please allow both."), 0)
+                self.say(tr("Your desktop asks two things: may Cosquad Typing use this shortcut, and may it type for you? Please allow both."), 0)
 
     def _desktop_changed(self):
         self.shortcut = self.desktop.keys or None
@@ -2834,7 +2842,7 @@ class Panel(QWidget):
 
     def _name_things(self):
         self.language.setToolTip(tr("Language: click to choose"))
-        self.tray.setToolTip(tr("Voice Typing: click to show or hide the bar"))
+        self.tray.setToolTip(tr("Cosquad Typing: click to show or hide the bar"))
         self.notice.setLayoutDirection(texts.direction)
 
     def _speak(self):
@@ -2865,7 +2873,7 @@ class Panel(QWidget):
         for menu in (self.menu, self.languages_menu):
             menu.setStyleSheet(theme.style(MENU_STYLE))
         self.icons = {kind: line_icon(kind) for kind in ("settings", "quit", "finish", "cancel")}
-        self.logos = {on: microphone_icon(theme["red" if on else "accent"]) for on in (False, True)}
+        self.logos = {on: logo_icon(on) for on in (False, True)}
         self.tray.setIcon(self.logos[self.state == "recording"])
         self._show_buttons()
 
@@ -3455,8 +3463,60 @@ class Updated:
         return now is not None and now != self.running and self.steady >= 5
 
 
+def start_at_login():
+    os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+    with open(AUTOSTART, "w") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName={NAME}\nIcon=cosquad-typing\nExec=cosquad-typing\nTryExec=cosquad-typing\n")
+
+
+class OldName:
+    """Until 0.8, this app was called Voice Typing. Its first start under the new name takes over what the user had."""
+
+    OLD, NEW = "voice-typing", "cosquad-typing"
+
+    @classmethod
+    def stop(cls):
+        """Ends the old app if it still runs, so that there aren't two bars and the shortcut is free."""
+        try:
+            with python_socket.socket(python_socket.AF_UNIX) as s:
+                s.connect(f"{tempfile.gettempdir()}/{cls.OLD}-{os.getuid()}")
+                pid, uid, _ = struct.unpack("3i", s.getsockopt(python_socket.SOL_SOCKET, python_socket.SO_PEERCRED, 12))
+            if uid != os.getuid() or pid <= 1:
+                return
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(50):
+                time.sleep(0.1)
+                os.kill(pid, 0)
+        except OSError:
+            pass  # it doesn't run, or has ended
+
+    @classmethod
+    def move(cls):
+        """Moves the settings, the languages and the start at login. Returns whether there were settings."""
+        moved = False
+        for variable, place in (("XDG_DATA_HOME", "~/.local/share"), ("XDG_CONFIG_HOME", "~/.config")):
+            folder = os.environ.get(variable) or os.path.expanduser(place)
+            old, new = f"{folder}/{cls.OLD}", f"{folder}/{cls.NEW}"
+            try:
+                if os.path.isdir(old) and not os.path.exists(new):
+                    os.rename(old, new)
+                    if os.path.exists(f"{new}/{cls.OLD}.conf"):
+                        os.rename(f"{new}/{cls.OLD}.conf", f"{new}/{cls.NEW}.conf")
+                        moved = True
+            except OSError as e:
+                print(f"Can't take over {old}:", e, flush=True)
+        login = os.path.join(os.path.dirname(AUTOSTART), cls.OLD + ".desktop")
+        try:
+            if os.path.exists(login):
+                start_at_login()
+                os.remove(login)
+        except OSError as e:
+            print("Can't take over the start at login:", e, flush=True)
+        return moved
+
+
 def main():
-    parser = argparse.ArgumentParser(prog="voice-typing", description="Speak, and the text goes where your cursor is.")
+    parser = argparse.ArgumentParser(prog="cosquad-typing", description="Speak, and the text goes where your cursor is.")
     parser.add_argument("--toggle", action="store_true", help="start or stop recording in the running app")
     parser.add_argument("--shortcut", metavar="KEYS", help=f'use and remember another shortcut, such as "F9" (default: {DEFAULT_SHORTCUT})')
     args = parser.parse_args()
@@ -3466,34 +3526,39 @@ def main():
         except ValueError as e:
             parser.error(str(e))
     if not os.environ.get("DISPLAY"):
-        sys.exit("Voice Typing needs a desktop: start it from your desktop session. On Wayland, it needs XWayland too.")
+        sys.exit("Cosquad Typing needs a desktop: start it from your desktop session. On Wayland, it needs XWayland too.")
     os.environ["QT_QPA_PLATFORM"] = "xcb"
     QLoggingCategory.setFilterRules("qt.text.font.db*=false")  # about fonts for the languages' own names
     app = QApplication(sys.argv[:1])
     app.setStyle("Fusion")  # the same on every desktop
     X11.setup()  # after Qt, which installs an X error handler of its own
-    app.setApplicationName("voice-typing")
-    app.setDesktopFileName("voice-typing")
+    app.setApplicationName("cosquad-typing")
+    app.setDesktopFileName("cosquad-typing")
     app.setQuitOnLastWindowClosed(False)
 
     # One copy at a time: another start only passes its request on.
-    name = f"voice-typing-{os.getuid()}"
+    name = f"cosquad-typing-{os.getuid()}"
     socket = QLocalSocket()
     socket.connectToServer(name)
     if socket.waitForConnected(300):
         socket.write(b"toggle" if args.toggle else b"show")
         socket.waitForBytesWritten(1000)
         if args.shortcut:
-            print("Voice Typing is already running. Change the shortcut in its settings.")
+            print("Cosquad Typing is already running. Change the shortcut in its settings.")
         return 0
     if args.toggle:
-        sys.exit("Voice Typing isn't running.")
+        sys.exit("Cosquad Typing isn't running.")
     QLocalServer.removeServer(name)
     server = QLocalServer()
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     server.listen(name)
 
-    settings = QSettings("voice-typing", "voice-typing")
+    OldName.stop()
+    moved = OldName.move()
+    settings = QSettings("cosquad-typing", "cosquad-typing")
+    if moved:  # a Wayland desktop gave its permission to the old name, and has to be asked again
+        settings.remove("keys_allowed")
+        settings.remove("keys_refused")
     if args.shortcut:
         settings.setValue("shortcut", args.shortcut)
     desktop = None

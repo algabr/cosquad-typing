@@ -147,7 +147,7 @@ import sys, time
 sys.dont_write_bytecode = True
 folder, log = sys.argv[1:]
 sys.path.insert(0, folder)
-import voice_typing as v
+import cosquad_typing as v
 app = v.QApplication(["x"])
 paster = v.Paster(v.Desktop(v.QSettings(log + ".conf", v.QSettings.Format.IniFormat), v.SharedClipboard))
 old = paster.clipboard.put_back
@@ -212,7 +212,7 @@ def refused(kind):
     x, y = d.bar()
     d.user.click(x + 271, y + 23)  # settings
     spin(2)
-    x, y = d.window("Voice Typing settings")[:2]
+    x, y = d.window("Cosquad Typing settings")[:2]
     d.user.click(x + 805, y + 224)  # Allow
     if kind == "gnome":
         assert spin(20, d._question), "the button Allow doesn't ask"
@@ -239,7 +239,7 @@ def own_window(kind):
     x, y = d.bar()
     d.user.click(x + 271, y + 23)  # settings
     spin(2)
-    x, y = d.window("Voice Typing settings")[:2]
+    x, y = d.window("Cosquad Typing settings")[:2]
     d.user.click(x + 90, y + 220)  # My words
     spin(0.5)
     d.user.tap("tab")  # the first field
@@ -255,11 +255,11 @@ def welcome(kind):
     """A new user: chooses a language, tests the microphone, says a first sentence."""
     from desk import PackServer
     d = WaylandDesk(kind, languages=None, have=(), start=False)
-    d.env["VOICE_TYPING_SOURCE"] = PackServer(1).url
+    d.env["COSQUAD_TYPING_SOURCE"] = PackServer(1).url
     d.start_app(ready=False)
-    assert spin(20, lambda: "Welcome to Voice Typing" in d.run("xdotool", "search", "--onlyvisible", "--class", "voice-typing", "getwindowname", "%@")), d.log()
+    assert spin(20, lambda: "Welcome to Cosquad Typing" in d.run("xdotool", "search", "--onlyvisible", "--class", "cosquad-typing", "getwindowname", "%@")), d.log()
     spin(1)
-    x, y, w, h = d.window("Welcome to Voice Typing")
+    x, y, w, h = d.window("Welcome to Cosquad Typing")
     shot = lambda n: os.environ.get("SHOTS") and d.shot(f"{os.environ['SHOTS']}/{kind}-welcome{n}.png")
     shot(1)
     for key in (*"engl", "tab", "space"):  # searches, and then: Add
