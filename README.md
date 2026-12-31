@@ -4,9 +4,9 @@ Speak, and the text goes where your cursor is: a terminal, a browser or any othe
 downloaded once (30 to 40 MB); after that everything runs on this computer, without internet. Recordings are never saved,
 and the microphone is open only while you record or test it.
 
-[![Video: speaking into a terminal, and the text appears at the cursor](docs/video.png)](docs/cosquad-typing.mp4)
+![Video: speaking English into a terminal and Arabic into an editor, then the settings](docs/cosquad-typing.gif)
 
-**[▶ Watch the video](docs/cosquad-typing.mp4)** (53 seconds, with sound)
+[Get this video with sound](../../raw/main/docs/cosquad-typing.mp4) (53 seconds, 1 MB)
 
 **[Download](../../releases/latest)** for Debian, Ubuntu, Linux Mint and Kali. How to install it: [below](#install-update-and-remove).
 
