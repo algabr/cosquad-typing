@@ -431,6 +431,29 @@ def my_words(n):
     same("the line", d.enter(), r["text"] + " ")
 
 
+def app_language(n):
+    """Changes the language of the app's own pages while it runs."""
+    d = Desk(n, "careful")
+    d.button("left")
+    titles = lambda: [d.x("getwindowname", w) for w in d.x("search", "--onlyvisible", "--class", "voice").split()]
+    d.window("--name", SETTINGS)
+    time.sleep(0.5)
+    for name, title in (("ar", "إعدادات الكتابة بالصوت"), ("zh", "语音输入设置"), ("es", "Ajustes de Voice Typing"), ("en", None)):
+        d.x("key", *["Tab"] * 7)  # to the last control of the page
+        time.sleep(0.2)
+        d.x("key", "space")
+        time.sleep(0.4)
+        d.x("key", *["Down"] * (2 + ["en", "ar", "zh", "es"].index(name)), "Return")  # the first is Automatic
+        assert until(lambda: f"app_language={name}" in d.conf(), 3), (name, d.conf())
+        assert until(lambda: (title or "Voice Typing settings") in titles(), 4), (name, titles())
+        time.sleep(0.6)
+        if name == "ar":
+            d.terminal()
+            r = d.dictate("ar.wav")
+            same("the line", d.enter(), r["text"] + " ")
+            d.activate(next(w for w in d.x("search", "--onlyvisible", "--class", "voice").split() if d.geometry(w)[2] > 600))
+
+
 def recent_and_panel(n):
     d = Desk(n, "end")
     d.start("xfce4-panel", "--sm-client-disable")
@@ -713,7 +736,8 @@ def update(n):
             if not os.path.exists(source):
                 source = {"voice-engine": HERE + "/../engine/target/release/voice-engine", "models": HERE + "/../../tinyasr-models"}[name]
             os.symlink(os.path.realpath(source), f"{copy}/{name}")
-        shutil.copy(APP + "/languages.py", copy)
+        for name in ("languages.py", "texts.py"):
+            shutil.copy(f"{APP}/{name}", copy)
         file = copy + "/voice_typing.py"
         shutil.copy(APP + "/voice_typing.py", file)
         d = Desk(n, app=copy)
@@ -745,7 +769,7 @@ TESTS = {
     "chromium-slow-careful": browser("chromium", "careful", slow=True), "bash-prompt": bash_prompt, "xterm": xterm, "real-keyboard": real_keyboard, "typing-and-clicking": typing_and_clicking,
     "changing-windows": changing_windows, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
     "my-words": my_words, "recent-and-panel": recent_and_panel, "silence": silence, "no-microphone": no_microphone,
-    "shortcut-taken": shortcut_taken, "small-shape": small_shape, "languages": languages, "welcome": welcome, "welcome-closed": welcome_closed,
+    "shortcut-taken": shortcut_taken, "small-shape": small_shape, "languages": languages, "welcome": welcome, "app-language": app_language, "welcome-closed": welcome_closed,
     "from-an-older-version": from_an_older_version, "damaged-language": damaged_language, "engine-crash": engine_crash, "update": update,
 }
 

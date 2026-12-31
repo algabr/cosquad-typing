@@ -64,6 +64,8 @@ def until(what, seconds=20.0):
 
 def packs():
     """The packs' names, with the size and checksum of each."""
+    if APP not in sys.path:
+        sys.path.append(APP)  # languages.py needs its neighbour
     spec = importlib.util.spec_from_file_location("languages", APP + "/languages.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

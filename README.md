@@ -59,6 +59,7 @@ texts**.
 - **The bar's shape** (page General): the whole bar, only a round **microphone** that opens when you point at it, or nothing
   until you record. The icon in your panel shows or hides the bar.
 - **Colours:** dark, light, or automatic, like your desktop.
+- **Language of the app:** its pages and messages are in English, Arabic, Chinese or Spanish. Automatic follows your system.
 - **Nothing is heard?** The bars next to the time move when the microphone hears something. In VMware, check that the sound card is
   connected and that the host lets VMware use the microphone.
 - A recording stops by itself after 10 minutes.
@@ -67,7 +68,7 @@ Check numbers, times and names before you send: they are the most common mistake
 
 ## Install, update and remove
 
-    sudo apt install ./voice-typing_0.6.0_amd64.deb
+    sudo apt install ./voice-typing_0.7.0_amd64.deb
     sudo apt remove voice-typing
 
 The app restarts itself a few seconds after an update. The first start after an update from 0.5 or older downloads English
@@ -82,7 +83,8 @@ and Arabic once, because they are no longer part of the package. The languages a
 - `engine/`: the recognizer, a Rust program built on [tinyasr](https://github.com/dkaraush/tinyasr) (`../tinyasr`)
 - `app/`: the bar, shortcut, microphone and writing (Python, PyQt6)
 - `packaging/update-packs.py`: looks up the newest language files and writes their sizes and checksums to `app/languages.py`
-- `tests/`: `test_text.py` checks the text rules, `test_languages.py` the downloads, and `test_desktop.py` tries the app on
+- `app/texts.py`: the translations of the app's own texts. A new language is a new column there
+- `tests/`: `test_text.py` checks the text rules, `test_texts.py` the translations, `test_languages.py` the downloads, and `test_desktop.py` tries the app on
   invisible desktops. It needs unpacked language files in `../tinyasr-models`. The clips are from
   [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0)
 

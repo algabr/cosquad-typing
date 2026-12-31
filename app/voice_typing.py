@@ -24,33 +24,27 @@ from difflib import SequenceMatcher
 
 from PyQt6.QtCore import (QEvent, QLocale, QLoggingCategory, QMimeData, QObject, QPoint, QPointF, QProcess, QRectF, QSettings, QSize,
                           QSocketNotifier, Qt, QTimer, pyqtSignal)
-from PyQt6.QtGui import (QAction, QActionGroup, QClipboard, QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPainter,
+from PyQt6.QtGui import (QAction, QActionGroup, QClipboard, QColor, QCursor, QFontMetrics, QGuiApplication, QIcon, QLinearGradient, QPainter,
                          QPainterPath, QPalette, QPen, QPixmap, QRegion)
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
                              QLineEdit, QMenu, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
                              QSystemTrayIcon, QVBoxLayout, QWidget)
 
+from texts import EXAMPLES, NAMES, later, texts, tr
 from languages import BASES, LANGUAGES, Library, find, megabytes, quality
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_SHORTCUT = "Ctrl+Shift+Space"
 STYLES = {  # the title, what it means, the short title
-    "careful": ("While I speak: careful", "Words appear about 2 seconds after you say them. Few corrections.", "Careful"),
-    "fast": ("While I speak: fast", "Words appear at once. Many words are deleted and written again.", "Fast"),
-    "end": ("When I finish", "All the text appears when you stop. Nothing is ever deleted.", "When I finish"),
+    "careful": (later("While I speak: careful"), later("Words appear about 2 seconds after you say them. Few corrections."), later("Careful")),
+    "fast": (later("While I speak: fast"), later("Words appear at once. Many words are deleted and written again."), later("Fast")),
+    "end": (later("When I finish"), later("All the text appears when you stop. Nothing is ever deleted."), later("When I finish")),
 }
-# How each style writes the same words, step by step. The speaker stops at step "finish".
-EXAMPLE = {
-    "said": "restart the web server", "steps": 18, "finish": 8,
-    "careful": ["", "", "", "", "restart", "restart", "restart the", "restart the web", "restart the web", "restart the web server"],
-    "fast": ["", "we", "restart", "restart their", "restart the wet", "restart the web", "restart the web serve", "restart the web server"],
-    "end": [""] * 10 + ["restart the web server"],
-}
-NO_SOUND = "No sound from the microphone. Is it connected and not muted?"
+NO_SOUND = later("No sound from the microphone. Is it connected and not muted?")
 MAX_SECONDS = 600
-LOADING = "Loading…"
+EXAMPLE_STEPS, EXAMPLE_FINISH = 18, 8
 HOLD_MS = 500  # a shortcut held for longer than this is a hold, not a tap
 RECENT = 10
 AUTOSTART = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart", "voice-typing.desktop")
@@ -218,17 +212,17 @@ def parse_shortcut(shortcut):
     mask = 0
     for n in names:
         if n.lower() not in mods:
-            raise ValueError(f"unknown key {n!r}")
+            raise ValueError(tr("unknown key {key}", key=n))
         mask |= mods[n.lower()]
     if not key:
-        raise ValueError("no key given")
+        raise ValueError(tr("no key given"))
     low = key.lower()
     letter = len(key) == 1
     special = (low[0] == "f" and low[1:].isdigit()) or low in ("pause", "scroll_lock", "menu") or low.startswith("xf86")
     if mask in (0, SHIFT) and not special:
-        raise ValueError(f"{shortcut} is needed for typing")
+        raise ValueError(tr("{shortcut} is needed for typing", shortcut=shortcut))
     if letter and (mask == CONTROL or (mask == CONTROL | SHIFT and low in "cvx")):
-        raise ValueError(f"other apps need {shortcut}")
+        raise ValueError(tr("other apps need {shortcut}", shortcut=shortcut))
     return mask, low if letter or low == "space" else key
 
 
@@ -589,12 +583,12 @@ class Hotkey(QObject):
             return str(e)
         code = self.x.keycode(key)
         if not code:
-            return f"there is no {key} key"
+            return tr("there is no {key} key", key=key)
         old, new = self.keys, (code, mask)
         if new == old:
             return None
         if not self._grab(new):
-            return "another app uses it"
+            return tr("another app uses it")
         if old:
             self._ungrab(old)
         self.keys = new
@@ -815,11 +809,11 @@ class Writer(QObject):
         ending = self.full is not None
         if not self.window:
             if ending:
-                self._copy("Click where the text should go first. It was copied instead.")
+                self._copy(tr("Click where the text should go first. It was copied instead."))
             return
         if self.blocked or self.x.active_window() != self.window:
             if ending:
-                self._copy(self.blocked or "You changed windows, so the text was copied instead. Paste it where you want it.")
+                self._copy(self.blocked or tr("You changed windows, so the text was copied instead. Paste it where you want it."))
             return
         if self.touches.others():
             self._keep()
@@ -897,18 +891,18 @@ class Writer(QObject):
         if ok:
             self.poll.start()
         else:
-            self._block("Couldn't press the paste keys, so the text was copied instead.")
+            self._block(tr("Couldn't press the paste keys, so the text was copied instead."))
 
     def _check(self):
         now = time.monotonic()
         reads = [at for o in self.offers for at in o.reads if at > self.pressed_at]
         if self.insert and not reads:
             if not self.clipboard.ownsClipboard():  # the user copied something at that very moment
-                self._block("The text couldn't be written, so it was copied instead.")
+                self._block(tr("The text couldn't be written, so it was copied instead."))
             # A program that took text before may just be busy: while the user still speaks, there is time to wait for it.
             elif now - max(self.pressed_at, self.finished_at) > (10 if self.full is None and self.counts.get(self.program)
                                                                  else 3 + 2 * self.slowness):
-                self._block("This window didn't take the text, so it was copied instead.")
+                self._block(tr("This window didn't take the text, so it was copied instead."))
             return
         if self.insert:
             # A program reads the clipboard the same number of times for each paste (Chromium 3, Firefox 1) and inserts the text
@@ -1044,12 +1038,12 @@ class Engine(QObject):
 
     def _error(self, e):
         if e == QProcess.ProcessError.FailedToStart:
-            self.failed.emit("The speech engine is missing. Reinstall Voice Typing.")
+            self.failed.emit(tr("The speech engine is missing. Reinstall Voice Typing."))
 
     def _ended(self):
         self.is_ready = False
         if self.languages:  # else a new download is on its way
-            self.failed.emit(self.problem or "The speech engine stopped. Record again to restart it.")
+            self.failed.emit(self.problem or tr("The speech engine stopped. Record again to restart it."))
 
 
 def loudness(data):
@@ -1093,7 +1087,7 @@ class Recorder(QObject):
 
     def _error(self, e):
         if e == QProcess.ProcessError.FailedToStart:
-            self.stopped.emit("pw-record is missing. Install it with: sudo apt install pipewire-bin")
+            self.stopped.emit(tr("pw-record is missing. Install it with: {command}", command="sudo apt install pipewire-bin"))
 
     def _ended(self):
         self._read()
@@ -1101,9 +1095,9 @@ class Recorder(QObject):
         if self.stopping:
             self.stopped.emit("")
         elif "no target node" in why:
-            self.stopped.emit("No microphone was found. Is the sound card connected?")
+            self.stopped.emit(tr("No microphone was found. Is the sound card connected?"))
         else:
-            self.stopped.emit(f"The microphone stopped. {why[-60:]}".strip())
+            self.stopped.emit(tr("The microphone stopped. {why}", why=why[-60:]).strip())
 
 
 # ---------------------------------------------------------------- colours and drawing
@@ -1143,6 +1137,8 @@ class Theme(QObject):
         return THEMES[self.name][colour]
 
     def style(self, template):
+        if template is MENU_STYLE and texts.lang == "ar":
+            template += "QMenu::indicator { subcontrol-position: right center; left: -6px; }"
         return string.Template(template).substitute(THEMES[self.name])
 
     def choose(self, choice):
@@ -1426,7 +1422,7 @@ QPushButton:disabled { color: $off; }
 #nav { background: transparent; text-align: left; padding: 9px 12px; font-size: 14px; }
 #nav:hover { background: $navhover; }
 #nav:checked { background: $nav; font-weight: bold; }
-#choice { min-width: 80px; }
+#choice { min-width: 92px; }
 #choice:checked { background: $accent; color: white; font-weight: bold; }
 #card { background: $box; border: 2px solid $line; border-radius: 10px; text-align: left; }
 #card:hover { background: $cardhover; }
@@ -1456,6 +1452,11 @@ def button(text, clicked, name="plain"):
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.clicked.connect(lambda: clicked())
     return b
+
+
+def show_below(menu, widget):
+    x = widget.width() - menu.sizeHint().width() if texts.direction == Qt.LayoutDirection.RightToLeft else 0
+    menu.popup(widget.mapToGlobal(QPoint(x, widget.height() + 2)))
 
 
 def one_of(b):
@@ -1508,7 +1509,7 @@ class Switch(QAbstractButton):
         p.drawRoundedRect(QRectF(2, 3, 42, 22), 11, 11)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor("white"))
-        p.drawEllipse(QRectF(24 if self.isChecked() else 5, 6, 16, 16))
+        p.drawEllipse(QRectF(24 if self.isChecked() != self.isRightToLeft() else 5, 6, 16, 16))
 
 
 class Row(QWidget):
@@ -1557,16 +1558,20 @@ class KeyCaps(QWidget):
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(0, 0, 0, 0)
         self.row.setSpacing(6)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # also between Arabic texts
 
     def show_keys(self, shortcut):
         empty(self.row)
+        if texts.direction == Qt.LayoutDirection.RightToLeft:
+            self.row.addStretch(1)
         for i, key in enumerate(shortcut.split("+") if shortcut else []):
             if i:
                 self.row.addWidget(label("+", "about"))
             self.row.addWidget(label(key, "key"))
         if not shortcut:
-            self.row.addWidget(label("No shortcut yet", "bad"))
-        self.row.addStretch(1)
+            self.row.addWidget(label(tr("No shortcut yet"), "bad"))
+        if texts.direction == Qt.LayoutDirection.LeftToRight:
+            self.row.addStretch(1)
 
 
 class ShortcutButton(QPushButton):
@@ -1577,7 +1582,7 @@ class ShortcutButton(QPushButton):
     waiting = False  # here, because Qt sends events before __init__ is done
 
     def __init__(self, hotkey):
-        super().__init__("Change", objectName="primary", autoDefault=False)
+        super().__init__(tr("Change"), objectName="primary", autoDefault=False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hotkey = hotkey
         self.clicked.connect(self._wait)
@@ -1586,7 +1591,7 @@ class ShortcutButton(QPushButton):
         if not self.waiting:
             self.waiting = True
             self.hotkey.pause()
-            self.setText("Press the keys…")
+            self.setText(tr("Press the keys…"))
             self.grabKeyboard()
             self.asking.emit(True)
 
@@ -1595,7 +1600,7 @@ class ShortcutButton(QPushButton):
             self.waiting = False
             self.releaseKeyboard()
             self.hotkey.resume()
-            self.setText("Change")
+            self.setText(tr("Change"))
             self.asking.emit(False)
 
     def event(self, e):
@@ -1640,7 +1645,7 @@ class Page(QWidget):
 
 class GeneralPage(Page):
     def __init__(self, panel):
-        super().__init__(panel, "General", "Your shortcut and language, and how the app looks.")
+        super().__init__(panel, tr("General"), tr("Your shortcut and language, and how the app looks."))
         self.keys = KeyCaps()
         self.change = ShortcutButton(panel.hotkey)
         self.change.chosen.connect(self._change)
@@ -1649,12 +1654,12 @@ class GeneralPage(Page):
         column = QVBoxLayout(shortcut)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
-        column.addWidget(label("Shortcut"))
+        column.addWidget(label(tr("Shortcut")))
         row = QHBoxLayout()
         row.addWidget(self.keys, 1)
         row.addWidget(self.change)
         column.addLayout(row)
-        self.result = label(self.HOW, "about", wrap=True)
+        self.result = label(tr(self.HOW), "about", wrap=True)
         column.addWidget(self.result)
         self.column.addWidget(Box(shortcut))
 
@@ -1663,25 +1668,38 @@ class GeneralPage(Page):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         self.language = button("", lambda: panel.show_languages(self.language))
-        self.language.setAccessibleName("Language to use")
+        self.language.setAccessibleName(tr("Language to use"))
         row.addWidget(self.language)
-        row.addWidget(button("Add more", lambda: panel.open_settings("languages")))
+        row.addWidget(button(tr("Add more"), lambda: panel.open_settings("languages")))
         self.login = Switch(self._start_at_login)
         self.column.addWidget(Box(
-            Row("Language", "What you speak now. For short phrases, better choose it than leave it to Automatic.", both),
-            Row("Start when I log in", "The app is ready as soon as you open your computer.", self.login)))
-        self.shape = choices((("full", "Whole bar"), ("mini", "Microphone"), ("hidden", "Nothing")), panel.set_shape)
-        self.colours = choices((("auto", "Automatic"), ("dark", "Dark"), ("light", "Light")), panel.set_colours)
+            Row(tr("Language you speak"), tr("For short phrases, better choose it than leave it to Automatic."), both),
+            Row(tr("Start when I log in"), tr("The app is ready as soon as you open your computer."), self.login)))
+        self.shape = choices((("full", tr("Whole bar")), ("mini", tr("Microphone")), ("hidden", tr("Nothing"))), panel.set_shape)
+        self.colours = choices((("auto", tr("Automatic")), ("dark", tr("Dark")), ("light", tr("Light"))), panel.set_colours)
         self.column.addWidget(Box(
-            Row("When I'm not recording, show", "Click the icon in your panel to hide or show it.", self.shape),
-            Row("Colours", "Automatic: as your desktop.", self.colours)))
+            Row(tr("When I'm not recording, show"), tr("Click the icon in your panel to hide or show it."), self.shape),
+            Row(tr("Colours"), tr("Automatic: as your desktop."), self.colours)))
+        self.app_language = button("", self._show_app_languages)
+        self.column.addWidget(Box(Row(tr("Language of the app"), tr("For the menus, settings and messages."), self.app_language)))
         self.column.addStretch(1)
 
-    HOW = "Hold it while you speak. Or tap it to start, and tap it again to finish."
+    def _show_app_languages(self):
+        menu = QMenu(self)
+        menu.setStyleSheet(theme.style(MENU_STYLE))
+        for choice, name in (("auto", tr("Automatic")), *NAMES.items()):
+            a = menu.addAction(name, lambda choice=choice: self.panel.set_app_language(choice))
+            a.setCheckable(True)
+            a.setChecked(choice == texts.choice)
+        menu.aboutToHide.connect(menu.deleteLater)
+        show_below(menu, self.app_language)
+
+    HOW = later("Hold it while you speak. Or tap it to start, and tap it again to finish.")
 
     def refresh(self):
         self.keys.show_keys(self.panel.shortcut)
         self.language.setText(self.panel.language_name() + "  ▾")
+        self.app_language.setText(NAMES.get(texts.choice, tr("Automatic")) + "  ▾")
         self.login.setChecked(os.path.exists(AUTOSTART))
         self.shape.buttons[self.panel.shape].setChecked(True)
         self.colours.buttons[theme.choice].setChecked(True)
@@ -1692,14 +1710,14 @@ class GeneralPage(Page):
         self.result.style().polish(self.result)
 
     def _asking(self, on):
-        self._say("Press the new keys now, for example F9. Press Esc to keep the old ones." if on else self.HOW)
+        self._say(tr("Press the new keys now, for example F9. Press Esc to keep the old ones.") if on else tr(self.HOW))
 
     def _change(self, shortcut):
         problem = self.panel.change_shortcut(shortcut)
         if problem:
-            self._say(f"Can't use {shortcut}: {problem}. Try F9 or Ctrl+Shift+Space.", "bad")
+            self._say(tr("Can't use {shortcut}: {problem}. Try F9 or Ctrl+Shift+Space.", shortcut=shortcut, problem=problem), "bad")
         else:
-            self._say(f"✓ Saved. {shortcut} works now.", "good")
+            self._say(tr("✓ Saved. {shortcut} works now.", shortcut=shortcut), "good")
 
     def _start_at_login(self, on):
         try:
@@ -1711,7 +1729,7 @@ class GeneralPage(Page):
                 os.remove(AUTOSTART)
         except OSError as e:
             self.login.setChecked(not on)
-            self._say(f"Couldn't change the start: {e.strerror}.", "bad")
+            self._say(tr("Couldn't change the start: {why}.", why=e.strerror), "bad")
 
 
 class StyleCard(QPushButton):
@@ -1720,20 +1738,20 @@ class StyleCard(QPushButton):
     def __init__(self, name):
         super().__init__(objectName="card", autoDefault=False)
         one_of(self)
-        title, about, _ = STYLES[name]
+        title, about, _ = map(tr, STYLES[name])
         self.setAccessibleName(title)
         self.setAccessibleDescription(about)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.steps = EXAMPLE[name]
+        self.steps = EXAMPLES[texts.lang].get(name) or [""] * 10 + [EXAMPLES[texts.lang]["said"]]
         column = QVBoxLayout(self)
         column.setContentsMargins(16, 12, 16, 12)
         column.setSpacing(5)
         top = QHBoxLayout()
         top.addWidget(label(title))
         if name == "careful":
-            top.addWidget(label("Recommended", "badge"))
+            top.addWidget(label(tr("Recommended"), "badge"))
         top.addStretch(1)
-        self.tick = label("✓ In use", "good")
+        self.tick = label(tr("✓ In use"), "good")
         self.toggled.connect(self.tick.setVisible)
         self.tick.hide()
         top.addWidget(self.tick)
@@ -1787,8 +1805,8 @@ class LanguageRow(QFrame):
         words.setSpacing(1)
         names = QHBoxLayout()
         names.setSpacing(8)
-        names.addWidget(label(language.name))
-        if language.native != language.name:
+        names.addWidget(label(texts.language(language)))
+        if language.native != texts.language(language):
             names.addWidget(label(language.native, "about"))
         names.addStretch(1)
         words.addLayout(names)
@@ -1798,12 +1816,12 @@ class LanguageRow(QFrame):
         self.bar = QProgressBar(textVisible=False, maximum=1000)
         self.bar.setFixedSize(110, 8)
         self.variant = button("", self._show_variants)
-        self.second = button("Remove", lambda: self.library.remove(language.base))
-        self.first = button("Add", lambda: self.library.add(language.base), "primary")
+        self.second = button(tr("Remove"), lambda: self.library.remove(language.base))
+        self.first = button(tr("Add"), lambda: self.library.add(language.base), "primary")
         for w in (self.bar, self.variant, self.second, self.first):
             line.addWidget(w)
-        for b, what in ((self.first, "Add"), (self.second, "Remove"), (self.variant, "Kind of")):
-            b.setAccessibleName(f"{what} {language.name}")
+        for b, what in ((self.first, later("Add {language}")), (self.second, later("Remove {language}")), (self.variant, later("Kind of {language}"))):
+            b.setAccessibleName(tr(what, language=texts.language(language)))
 
     def show_state(self):
         library, pack = self.library, self.language.pack
@@ -1814,38 +1832,38 @@ class LanguageRow(QFrame):
         have = ready or any(LANGUAGES[base].pack == pack for base in library.bases())
         name = "about"
         if not mine:
-            text = f"{good} · " + ("no download needed" if have else f"{megabytes(pack)} MB")
+            text = f"{good} · " + (tr("no download needed") if have else f"{megabytes(pack)} MB")
         elif problem:
             text, name = problem, "bad"
         elif ready:
-            text, name = f"✓ Ready · {good}", "good"
+            text, name = tr("✓ Ready") + f" · {good}", "good"
         elif loading:
-            text = f"Downloading… {library.fraction:.0%} of {megabytes(pack)} MB"
+            text = tr("Downloading… {percent} of {size} MB", percent=f"{library.fraction:.0%}", size=megabytes(pack))
         else:
-            text = "Waiting for the other download…"
+            text = tr("Waiting for the other download…")
         self.about.setText(text)
         self.about.setToolTip(why)
         polish(self.about, name)
         self.bar.setVisible(mine and loading)
         self.bar.setValue(int(1000 * library.fraction))
         self.first.setVisible(not mine or bool(problem))
-        self.first.setText("Try again" if problem else "Add")
+        self.first.setText(tr("Try again") if problem else tr("Add"))
         self.second.setVisible(mine)
-        self.second.setText("Remove" if ready or problem else "Cancel")
+        self.second.setText(tr("Remove") if ready or problem else tr("Cancel"))
         self.variant.setVisible(mine and ready and len(self.language.variants) > 1)
         if mine:
-            self.variant.setText(dict(self.language.variants)[library.code(self.language.base)] + "  ▾")
+            self.variant.setText(tr(dict(self.language.variants)[library.code(self.language.base)]) + "  ▾")
 
     def _show_variants(self):
         menu = QMenu(self)
         menu.setStyleSheet(theme.style(MENU_STYLE))
         now = self.library.code(self.language.base)
         for code, name in self.language.variants:
-            a = menu.addAction(name, lambda code=code: self.library.set_variant(code))
+            a = menu.addAction(tr(name), lambda code=code: self.library.set_variant(code))
             a.setCheckable(True)
             a.setChecked(code == now)
         menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(self.variant.mapToGlobal(QPoint(0, self.variant.height() + 2)))
+        show_below(menu, self.variant)
 
 
 class LanguageList(QWidget):
@@ -1860,8 +1878,8 @@ class LanguageList(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
         self.search = QLineEdit(clearButtonEnabled=True)
-        self.search.setPlaceholderText("Search: French, Français…")
-        self.search.setAccessibleName("Search a language")
+        self.search.setPlaceholderText(tr("Search: French, Français…"))
+        self.search.setAccessibleName(tr("Search a language"))
         self.search.textChanged.connect(self._arrange)
         column.addWidget(self.search)
         inside = QWidget(objectName="page")
@@ -1870,12 +1888,13 @@ class LanguageList(QWidget):
         self.column.setSpacing(6)
         self.area = scrolling(inside)
         column.addWidget(self.area, 1)
-        self.yours, self.more = label("Your languages", "section"), label("Add a language", "section")
-        self.tip = label("Automatic is most reliable with 2 or 3 languages. Each one also needs about 50 MB of memory.", "about", wrap=True)
-        self.none = label(f"Not found. Voice Typing knows {len(LANGUAGES)} languages: try the English name.", "about", wrap=True)
+        self.yours, self.more = label(tr("Your languages"), "section"), label(tr("Add a language"), "section")
+        self.tip = label(tr("Automatic is most reliable with 2 or 3 languages. Each one also needs about 50 MB of memory."), "about", wrap=True)
+        self.none = label(tr("Not found. Voice Typing knows {count} languages: try the English name.", count=len(LANGUAGES)), "about", wrap=True)
         self.rows = {base: LanguageRow(panel, language) for base, language in LANGUAGES.items()}
         system = [name.replace("_", "-").split("-")[0].lower() for name in QLocale.system().uiLanguages()]
-        self.first = [base for base in dict.fromkeys([*system, "en"]) if base in LANGUAGES]  # what the user is likely to look for
+        self.first = [base for base in dict.fromkeys([*([texts.lang] if texts.lang != "en" else []), *system, "en"]) if base in LANGUAGES]  # what the user is likely to look for
+        self.by_name = [language.base for language in texts.sorted(LANGUAGES.values())]
         self.order = None
         self.refresh()
 
@@ -1896,9 +1915,9 @@ class LanguageList(QWidget):
             self.search.selectAll()
 
     def _arrange(self):
-        fits = {language.base for language in find(self.search.text())}
+        fits = {language.base for language in find(self.search.text(), texts.language)}
         mine = self.library.bases()
-        others = [base for base in dict.fromkeys([*self.first, *LANGUAGES]) if base not in mine]
+        others = [base for base in dict.fromkeys([*self.first, *self.by_name]) if base not in mine]
         order = [self.yours, *(self.rows[b] for b in mine), self.tip, self.more, *(self.rows[b] for b in others), self.none]
         if order != self.order:
             self.order = order
@@ -1922,14 +1941,14 @@ class LanguageList(QWidget):
 
 class LanguagesPage(Page):
     def __init__(self, panel):
-        super().__init__(panel, "Languages", "Add every language you speak. Each one is downloaded once and then works without internet.")
+        super().__init__(panel, tr("Languages"), tr("Add every language you speak. Each one is downloaded once and then works without internet."))
         self.list = LanguageList(panel)
         self.column.addWidget(self.list, 1)
 
 
 class WritingPage(Page):
     def __init__(self, panel):
-        super().__init__(panel, "Writing style", "Choose when your words appear at the cursor.")
+        super().__init__(panel, tr("Writing style"), tr("Choose when your words appear at the cursor."))
         self.now = label("", "about")
         self.column.addWidget(self.now)
         self.cards = {}
@@ -1938,7 +1957,7 @@ class WritingPage(Page):
             card.clicked.connect(lambda _, name=name: panel.set_style(name))
             self.column.addWidget(card)
         self.terminal = Switch(panel.set_terminal_style)
-        self.column.addWidget(Box(Row("Write commands in terminals", "One sentence is written “list all files”, not “List all files.”",
+        self.column.addWidget(Box(Row(tr("Write commands in terminals"), tr("One sentence is written “list all files”, not “List all files.”"),
                                       self.terminal)))
         self.column.addStretch(1)
         self.step = 0
@@ -1958,9 +1977,9 @@ class WritingPage(Page):
         self.timer.stop()
 
     def _move(self):
-        self.step = (self.step + 1) % EXAMPLE["steps"]
-        speaking = self.step < EXAMPLE["finish"]
-        self.now.setText(f"Example: you say “{EXAMPLE['said']}”   " + ("● speaking…" if speaking else "✓ you stopped"))
+        self.step = (self.step + 1) % EXAMPLE_STEPS
+        speaking = self.step < EXAMPLE_FINISH
+        self.now.setText(tr("Example: you say “{said}”", said=EXAMPLES[texts.lang]["said"]) + "   " + (tr("● speaking…") if speaking else tr("✓ you stopped")))
         for card in self.cards.values():
             card.show_step(self.step)
 
@@ -1969,13 +1988,13 @@ class WordsPage(Page):
     """The user's corrections."""
 
     def __init__(self, panel):
-        super().__init__(panel, "My words", "Fix the words it often gets wrong. Write them once, and the app corrects them every time.")
+        super().__init__(panel, tr("My words"), tr("Fix the words it often gets wrong. Write them once, and the app corrects them every time."))
         self.words = panel.words
         self.last_box = QWidget()
         column = QVBoxLayout(self.last_box)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(6)
-        column.addWidget(label("Your last text. Select the wrong words in it:", "about"))
+        column.addWidget(label(tr("Your last text. Select the wrong words in it:"), "about"))
         self.last = QPlainTextEdit(readOnly=True)
         self.last.setTabChangesFocus(True)
         self.last.setFixedHeight(66)
@@ -1989,14 +2008,14 @@ class WordsPage(Page):
         self.heard, self.wanted = QLineEdit(), QLineEdit()
         self.heard.setPlaceholderText("engine x")
         self.wanted.setPlaceholderText("nginx")
-        for column, (title, field) in ((0, ("It writes", self.heard)), (2, ("I want", self.wanted))):
+        for column, (title, field) in ((0, (tr("It writes"), self.heard)), (2, (tr("I want"), self.wanted))):
             field.returnPressed.connect(self._add)
             field.setAccessibleName(title)
             fields.addWidget(label(title, "about"), 0, column)
             fields.addWidget(field, 1, column)
             fields.setColumnStretch(column, 1)
-        fields.addWidget(label("→"), 1, 1)
-        fields.addWidget(button("Add", self._add, "primary"), 1, 3)
+        fields.addWidget(label(tr("→")), 1, 1)
+        fields.addWidget(button(tr("Add"), self._add, "primary"), 1, 3)
         add = QWidget()
         add.setLayout(fields)
         fields.setContentsMargins(0, 0, 0, 0)
@@ -2019,8 +2038,9 @@ class WordsPage(Page):
         recent = self.panel.recent
         self.last_box.setVisible(bool(recent))
         self.last.setPlainText(recent[0] if recent else "")
-        say = f"hold {self.panel.shortcut} and say it" if self.panel.shortcut else "click the microphone and say it"
-        self.result.setText(f"Tip: click the first box, then {say}. You see exactly what the app writes.")
+        self.result.setText(
+            tr("Tip: click the first box, then hold {shortcut} and say it. You see exactly what the app writes.", shortcut=self.panel.shortcut)
+            if self.panel.shortcut else tr("Tip: click the first box, then click the microphone and say it. You see exactly what the app writes."))
 
     def _fill(self):
         empty(self.rows)
@@ -2030,13 +2050,13 @@ class WordsPage(Page):
             line.setContentsMargins(14, 6, 8, 6)
             line.setSpacing(10)
             line.addWidget(Shortened(heard), 1)
-            line.addWidget(label("→", "about"))
+            line.addWidget(label(tr("→"), "about"))
             line.addWidget(Shortened(wanted), 1)
-            line.addWidget(button("Edit", lambda heard=heard, wanted=wanted: self._edit(heard, wanted)))
-            line.addWidget(button("Remove", lambda heard=heard: self._remove(heard)))
+            line.addWidget(button(tr("Edit"), lambda heard=heard, wanted=wanted: self._edit(heard, wanted)))
+            line.addWidget(button(tr("Remove"), lambda heard=heard: self._remove(heard)))
             self.rows.addWidget(row)
         n = len(self.words.pairs)
-        self.count.setText(f"Your words: {n}" if n else "You have no words yet.")
+        self.count.setText(tr("Your words: {count}", count=n) if n else tr("You have no words yet."))
 
     def _selected(self):
         words = Words.clean(self.last.textCursor().selectedText())
@@ -2052,15 +2072,15 @@ class WordsPage(Page):
     def _add(self):
         heard, wanted = Words.clean(self.heard.text()), Words.one_line(self.wanted.text())
         if not heard:
-            self.result.setText("Write or say the wrong words in the first box.")
+            self.result.setText(tr("Write or say the wrong words in the first box."))
             self.heard.setFocus()
         elif not wanted:
-            self.result.setText("Now write what you want in the second box.")
+            self.result.setText(tr("Now write what you want in the second box."))
             self.wanted.setFocus()
         else:
             self.words.add(heard, wanted)
             self._fill()
-            self.result.setText(f"✓ Added. The app now writes {wanted}.")
+            self.result.setText(tr("✓ Added. The app now writes {wanted}.", wanted=wanted))
             self.heard.clear()
             self.wanted.clear()
             self.heard.setFocus()
@@ -2068,12 +2088,12 @@ class WordsPage(Page):
     def _remove(self, heard):
         self.words.remove(heard)
         self._fill()
-        self.result.setText("Removed.")
+        self.result.setText(tr("Removed."))
 
 
 class RecentPage(Page):
     def __init__(self, panel):
-        super().__init__(panel, "Recent texts", f"Your last {RECENT} texts. They are never saved: the app forgets them when you quit.")
+        super().__init__(panel, tr("Recent texts"), tr("Your last {count} texts. They are never saved: the app forgets them when you quit.", count=RECENT))
         rows = QWidget(objectName="page")
         self.rows = QVBoxLayout(rows)
         self.rows.setContentsMargins(0, 0, 0, 0)
@@ -2094,18 +2114,18 @@ class RecentPage(Page):
             line.setSpacing(12)
             short = text if len(text) <= 220 else text[:220].rsplit(" ", 1)[0] + "…"
             line.addWidget(label(short, wrap=True), 1)
-            copy = button("Copy", lambda: None)
+            copy = button(tr("Copy"), lambda: None)
             copy.clicked.connect(lambda _, text=text, copy=copy: self._copy(text, copy))
             line.addWidget(copy, 0, Qt.AlignmentFlag.AlignTop)
             self.rows.addWidget(row)
         if not self.shown:
-            self.rows.addWidget(label("Nothing yet. What you say appears here, so you can copy it again.", "about", wrap=True))
+            self.rows.addWidget(label(tr("Nothing yet. What you say appears here, so you can copy it again."), "about", wrap=True))
 
     def _copy(self, text, copy):
         QGuiApplication.clipboard().setText(text)
-        copy.setText("✓ Copied")
+        copy.setText(tr("✓ Copied"))
         back = QTimer(copy, singleShot=True, interval=1500)  # goes away with the button
-        back.timeout.connect(lambda: copy.setText("Copy"))
+        back.timeout.connect(lambda: copy.setText(tr("Copy")))
         back.start()
 
 
@@ -2120,19 +2140,18 @@ def scrolling(widget):
 
 
 class SettingsWindow(QDialog):
-    PAGES = (("general", "General", GeneralPage), ("languages", "Languages", LanguagesPage), ("writing", "Writing style", WritingPage), 
-             ("words", "My words", WordsPage), ("recent", "Recent texts", RecentPage))
+    PAGES = (("general", later("General"), GeneralPage), ("languages", later("Languages"), LanguagesPage),
+             ("writing", later("Writing style"), WritingPage), ("words", later("My words"), WordsPage), ("recent", later("Recent texts"), RecentPage))
 
     def __init__(self, panel):
         super().__init__(None, Qt.WindowType.Window)
         self.panel = panel
-        self.setWindowTitle("Voice Typing settings")
+        self.setWindowTitle(tr("Voice Typing settings"))
         self.setWindowIcon(microphone_icon(theme["accent"]))
         both = QHBoxLayout(self)
         both.setContentsMargins(0, 0, 0, 0)
         both.setSpacing(0)
-        side = QFrame(objectName="side")
-        side.setFixedWidth(188)
+        side = self.side = QFrame(objectName="side")
         both.addWidget(side)
         menu = QVBoxLayout(side)
         menu.setContentsMargins(10, 18, 10, 14)
@@ -2142,7 +2161,7 @@ class SettingsWindow(QDialog):
         logo.setPixmap(microphone_icon(theme["accent"]).pixmap(30, 30))
         top.addSpacing(6)
         top.addWidget(logo)
-        top.addWidget(label("Voice Typing", "name"), 1)
+        top.addWidget(label(tr("Voice Typing"), "name"), 1)
         menu.addLayout(top)
         menu.addSpacing(16)
         self.stack = QStackedWidget()
@@ -2151,12 +2170,12 @@ class SettingsWindow(QDialog):
         for name, title, kind in self.PAGES:
             page = self.pages[name] = kind(panel)
             self.stack.addWidget(scrolling(page) if name in ("general", "writing") else page)
-            b = self.buttons[name] = button("  " + title, lambda name=name: self.show_page(name), "nav")
-            b.setAccessibleName(title)
+            b = self.buttons[name] = button("  " + tr(title), lambda name=name: self.show_page(name), "nav")
+            b.setAccessibleName(tr(title))
             b.setIconSize(QSize(18, 18))
             menu.addWidget(one_of(b))
         menu.addStretch(1)
-        menu.addWidget(label(f"  Version {VERSION}", "about"))
+        menu.addWidget(label("  " + tr("Version {version}", version=VERSION), "about"))
         room = QGuiApplication.primaryScreen().availableSize()
         self.resize(min(880, room.width() - 20), min(620, room.height() - 50))
         panel.changed.connect(self.refresh)
@@ -2169,6 +2188,10 @@ class SettingsWindow(QDialog):
         self.setStyleSheet(theme.style(WINDOW_STYLE))
         for name, b in self.buttons.items():
             b.setIcon(line_icon(name))
+        font = self.buttons["general"].font()  # the chosen one is bold
+        font.setPixelSize(14)
+        font.setBold(True)
+        self.side.setFixedWidth(max(188, 78 + max(QFontMetrics(font).horizontalAdvance(b.text()) for b in self.buttons.values())))
 
     def show_page(self, name):
         self.page = name
@@ -2189,7 +2212,7 @@ class Welcome(QDialog):
     def __init__(self, panel):
         super().__init__(None, Qt.WindowType.Window)
         self.panel, self.library = panel, panel.library
-        self.setWindowTitle("Welcome to Voice Typing")
+        self.setWindowTitle(tr("Welcome to Voice Typing"))
         self.setWindowIcon(microphone_icon(theme["accent"]))
         self.setObjectName("welcome")
         column = QVBoxLayout(self)
@@ -2199,9 +2222,9 @@ class Welcome(QDialog):
         logo = QLabel()
         logo.setPixmap(microphone_icon(theme["accent"]).pixmap(30, 30))
         top.addWidget(logo)
-        top.addWidget(label("Voice Typing", "name"), 1)
+        top.addWidget(label(tr("Voice Typing"), "name"), 1)
         self.steps = []
-        for i, name in enumerate(("Language", "Microphone", "Try it")):
+        for i, name in enumerate((tr("Language"), tr("Microphone"), tr("Try it"))):
             step = label(f"{i + 1}  {name}", "step")
             self.steps.append(step)
             top.addWidget(step)
@@ -2211,8 +2234,8 @@ class Welcome(QDialog):
         for page in (self._language_page(), self._microphone_page(), self._sentence_page()):
             self.stack.addWidget(page)
         self.download = label("", "about")
-        self.back = button("Back", lambda: self.show_step(self.step - 1))
-        self.next = button("Next", self._next, "primary")
+        self.back = button(tr("Back"), lambda: self.show_step(self.step - 1))
+        self.next = button(tr("Next"), self._next, "primary")
         bottom = QHBoxLayout()
         bottom.addWidget(self.download, 1)
         bottom.addWidget(self.back)
@@ -2222,7 +2245,7 @@ class Welcome(QDialog):
         self.quiet = QTimer(self, singleShot=True, interval=4000)
         self.quiet.timeout.connect(self._silent)
         self.library.changed.connect(self._show_download)
-        self.library.progress.connect(lambda *_: self._show_download())
+        self.library.progress.connect(self._show_download)
         panel.changed.connect(self._show_download)
         theme.changed.connect(self._dress)
         self._dress()
@@ -2244,14 +2267,14 @@ class Welcome(QDialog):
         return page, column
 
     def _language_page(self):
-        page, column = self._page("Which languages do you speak?", "Choose at least one. It is downloaded once. After that, everything "
-                                  "works without internet, and your voice never leaves this computer.")
+        page, column = self._page(tr("Which languages do you speak?"), tr("Choose at least one. It is downloaded once. After that, everything "
+                                  "works without internet, and your voice never leaves this computer."))
         self.list = LanguageList(self.panel)
         column.addWidget(self.list, 1)
         return page
 
     def _microphone_page(self):
-        page, column = self._page("Say something", "The bars should move while you speak. Nothing is recorded or saved here.")
+        page, column = self._page(tr("Say something"), tr("The bars should move while you speak. Nothing is recorded or saved here."))
         box = QFrame(objectName="box")
         inside = QVBoxLayout(box)
         inside.setContentsMargins(20, 30, 20, 24)
@@ -2267,11 +2290,11 @@ class Welcome(QDialog):
         return page
 
     def _sentence_page(self):
-        page, column = self._page("Say your first sentence", "Click in the box, hold these keys while you speak, and let go to finish:")
+        page, column = self._page(tr("Say your first sentence"), tr("Click in the box, hold these keys while you speak, and let go to finish:"))
         self.keys = KeyCaps()
         column.addWidget(self.keys)
         self.box = QPlainTextEdit()
-        self.box.setPlaceholderText("Your words appear here…")
+        self.box.setPlaceholderText(tr("Your words appear here…"))
         self.box.setTabChangesFocus(True)
         self.box.setFixedHeight(120)
         self.box.textChanged.connect(self._show_download)
@@ -2287,7 +2310,7 @@ class Welcome(QDialog):
             polish(w, "stepnow" if i == step else "step")
         self.stack.setCurrentIndex(step)
         self.back.setVisible(step > 0)
-        self.next.setText("Next" if step < 2 else "Done")
+        self.next.setText(tr("Next") if step < 2 else tr("Done"))
         self._listen(step == 1)
         self.keys.show_keys(self.panel.shortcut)
         self._show_download()
@@ -2299,24 +2322,24 @@ class Welcome(QDialog):
         else:
             self.close()
 
-    def _show_download(self):
+    def _show_download(self, *_):
         """How far the languages are, whatever the step."""
         ready, busy = self.library.ready(), self.library.busy()
         problem = next(iter(self.library.problems.values()), "")
         if busy:
-            text = f"Downloading your language: {self.library.fraction:.0%}"
+            text = tr("Downloading your language: {percent}", percent=f"{self.library.fraction:.0%}")
         else:
-            text = problem or ("✓ Your language is ready." if ready else "")
+            text = problem or (tr("✓ Your language is ready.") if ready else "")
         self.download.setText(text)
         polish(self.download, "about" if busy else "bad" if problem else "good")
         self.next.setEnabled(self.step != 0 or bool(self.library.codes))
         if self.box.toPlainText().strip():
-            self.result.setText("✓ It works! It writes like this in every app, wherever your cursor is.")
+            self.result.setText(tr("✓ It works! It writes like this in every app, wherever your cursor is."))
             polish(self.result, "goodtitle")
         else:
             wait = not ready or not self.panel.engine.is_ready
-            self.result.setText("One moment: your language isn't ready yet." if wait and self.library.codes else
-                                "Choose a language first: go back to step 1." if wait else "For example: “This is my first sentence.”")
+            self.result.setText(tr("One moment: your language isn't ready yet.") if wait and self.library.codes else
+                                tr("Choose a language first: go back to step 1.") if wait else tr("For example: “This is my first sentence.”"))
             polish(self.result, "title")
 
     # ---- the microphone test
@@ -2333,7 +2356,7 @@ class Welcome(QDialog):
         if on:
             self.wave.clear()
             self.loud = 0
-            self._say("Listening…", "title")
+            self._say(tr("Listening…"), "title")
             self.recorder = Recorder()
             self.recorder.audio.connect(self._audio)
             self.recorder.stopped.connect(self._stopped)
@@ -2351,21 +2374,21 @@ class Welcome(QDialog):
             self.loud += 1
             if self.loud == 5:
                 self.quiet.stop()
-                self._say("✓ Your microphone works.", "goodtitle")
+                self._say(tr("✓ Your microphone works."), "goodtitle")
 
     def _silent(self):
-        self._say("I hear nothing yet. Is the microphone connected and not muted? In a virtual machine, its sound card has to be "
-                  "connected too.", "badtitle")
+        self._say(tr("I hear nothing yet. Is the microphone connected and not muted? In a virtual machine, its sound card has to be "
+                  "connected too."), "badtitle")
 
     def _stopped(self, problem):
         self.quiet.stop()
-        self._say(problem or "The microphone stopped.", "badtitle")
+        self._say(problem or tr("The microphone stopped."), "badtitle")
 
     def hideEvent(self, e):
         self._listen(False)
         if not e.spontaneous() and self.library.codes:  # closed, not minimized. Without a language it comes again next time.
             self.panel.settings.setValue("welcomed", True)
-            self.panel.say("This bar stays on top. Drag it where you like.", 6)
+            self.panel.say(tr("This bar stays on top. Drag it where you like."), 6)
         super().hideEvent(e)
 
     def showEvent(self, e):
@@ -2407,6 +2430,9 @@ class Panel(QWidget):
             self.shape = "full"
         self.before = "full"  # the shape to go back to from hidden
         theme.choose(settings.value("colours", "auto"))
+        texts.choose(settings.value("app_language", "auto"))
+        QApplication.setLayoutDirection(texts.direction)
+        texts.changed.connect(self._speak)
         self.partial = None  # the live text, and how much of it is final
         self.discarded = self.timed_out = False
         self.idle_since = 0.0
@@ -2447,7 +2473,7 @@ class Panel(QWidget):
         self.shortcut = None if problem else shortcut
         self._show_shortcut()
         if problem:
-            self.say(f"Can't use {shortcut}: {problem}. Choose another in Settings.", 0)
+            self.say(tr("Can't use {shortcut}: {problem}. Choose another in Settings.", shortcut=shortcut, problem=problem), 0)
         self.library.changed.connect(self._languages_changed)
         self.library.progress.connect(lambda *_: self._show_status())
         self.library.start()
@@ -2468,7 +2494,8 @@ class Panel(QWidget):
         self.logo = Logo()
         self.logo.clicked.connect(self.toggle)
         self.logo.dragged.connect(self._drag)
-        self.status = QLabel(LOADING, objectName="status")
+        self.status = QLabel(tr("Loading…"), objectName="status")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)  # by the logo, in Arabic too
         self.wave = Wave()
         self.wave.hide()
         middle = QWidget()
@@ -2480,7 +2507,6 @@ class Panel(QWidget):
         inside.addWidget(self.wave)
         self.language = QPushButton(objectName="chip")
         self.language.setFixedSize(72, 28)
-        self.language.setToolTip("Language: click to choose")
         self.language.clicked.connect(lambda: self.show_languages(self.language))
         split = QFrame(objectName="split")
         split.setFixedSize(1, 22)
@@ -2511,9 +2537,10 @@ class Panel(QWidget):
         self.leave_timer = QTimer(self, singleShot=True, interval=600)
         self.leave_timer.timeout.connect(self._left_alone)
         self.tray = QSystemTrayIcon(self)
-        self.tray.setToolTip("Voice Typing: click to show or hide the bar")
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._tray_clicked)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # the bar has the same order in every language
+        self._name_things()
         self._dress()
         theme.changed.connect(self._dress)
         self.tray.show()
@@ -2524,6 +2551,33 @@ class Panel(QWidget):
             area = self.screen().availableGeometry()
             self.spot = QPoint(area.center().x() - self.width() // 2, area.bottom() - self.height() - 24)
         self._fit()
+
+    def _name_things(self):
+        self.language.setToolTip(tr("Language: click to choose"))
+        self.tray.setToolTip(tr("Voice Typing: click to show or hide the bar"))
+        self.notice.setLayoutDirection(texts.direction)
+
+    def _speak(self):
+        """Another language of the app: the open windows are made again."""
+        QApplication.setLayoutDirection(texts.direction)
+        self.say("")
+        self._name_things()
+        self._dress()
+        self._show_shortcut()
+        self._show_status()
+        if self.state == "idle":
+            self._show_language()
+        for name, show in (("window_open", lambda w: self.open_settings(w.page)), ("welcome", lambda w: self.open_welcome(w.step))):
+            window = getattr(self, name)
+            if window is not None:
+                setattr(self, name, None)
+                visible, place = window.isVisible(), window.geometry()
+                window.blockSignals(True)
+                window.hide()
+                if visible:
+                    show(window)
+                    getattr(self, name).setGeometry(place)
+                window.deleteLater()
 
     def _dress(self):
         """Puts on the colours."""
@@ -2632,7 +2686,7 @@ class Panel(QWidget):
         self.settings.setValue("bar", shape)
         self.changed.emit()
         if shape == "hidden":
-            self.say("The bar now shows only while you record. Click its icon in your panel to bring it back.", 4)
+            self.say(tr("The bar now shows only while you record. Click its icon in your panel to bring it back."), 4)
         else:
             self._fit()
             self.appear()
@@ -2646,6 +2700,10 @@ class Panel(QWidget):
         self.settings.setValue("colours", choice)
         theme.choose(choice)
         self.changed.emit()
+
+    def set_app_language(self, choice):
+        self.settings.setValue("app_language", choice)
+        QTimer.singleShot(0, lambda: (texts.choose(choice), self.changed.emit()))  # not while the menu of the old window is open
 
     def appear(self):
         self.show()
@@ -2687,21 +2745,21 @@ class Panel(QWidget):
 
     def _show_language(self, code=None):
         code = code or self._choice()
-        self.language.setText(BASES[code].upper() + " ▾" if code in BASES else "AUTO ▾" if self.library.codes else "Add")
+        self.language.setText(BASES[code].upper() + " ▾" if code in BASES else tr("AUTO") + " ▾" if self.library.codes else tr("Add"))
 
     def language_name(self, code=None):
         code = code or self._choice()
         if code not in BASES:
-            return "Automatic"
+            return tr("Automatic")
         language = LANGUAGES[BASES[code]]
         variant = dict(language.variants)[code]
-        return language.name + (f" ({variant})" if variant and code != language.variants[0][0] else "")
+        return texts.language(language) + (f" ({tr(variant)})" if variant and code != language.variants[0][0] else "")
 
     def set_language(self, lang):
         self.lang = lang
         self.settings.setValue("language", lang)
         if self.state == "recording":
-            self.say("The new language is used from the next recording.")
+            self.say(tr("The new language is used from the next recording."))
         else:
             self._show_language()
         self.changed.emit()
@@ -2722,10 +2780,11 @@ class Panel(QWidget):
                 a = menu.addAction(self.language_name(code) + (f"   {self.library.fraction:.0%}" if loading else "   …"))
                 a.setEnabled(False)
         menu.addSeparator()
-        menu.addAction("Add a language…", lambda: self.open_settings("languages"))
-        below = widget.mapToGlobal(QPoint(0, widget.height() + 6))
-        above = widget.mapToGlobal(QPoint(0, -6 - menu.sizeHint().height()))
-        menu.popup(above if widget is self.language and self.low else below)
+        menu.addAction(tr("Add a language…"), lambda: self.open_settings("languages"))
+        if widget is self.language and self.low:
+            menu.popup(widget.mapToGlobal(QPoint(0, -6 - menu.sizeHint().height())))
+        else:
+            show_below(menu, widget)
 
     def _languages_changed(self):
         """Loads the user's languages, or waits for the end of the recording to do so."""
@@ -2747,14 +2806,14 @@ class Panel(QWidget):
         if self.state != "idle":
             return
         if not self.library.codes:
-            text, mode = "No language", ("idle", None)
+            text, mode = tr("No language"), ("idle", None)
         elif not self.engine.languages:
-            text = f"Loading {self.library.fraction:.0%}" if self.library.busy() else "No language"
+            text = tr("Loading {percent}", percent=f"{self.library.fraction:.0%}") if self.library.busy() else tr("No language")
             mode = ("busy", self.library.fraction) if self.library.busy() else ("idle", None)
         elif not self.engine.is_ready:
-            text, mode = LOADING, ("busy", None)
+            text, mode = tr("Loading…"), ("busy", None)
         else:
-            text, mode = "Ready", ("idle", None)
+            text, mode = tr("Ready"), ("idle", None)
         self.status.setText(text)
         self.logo.show_mode(*mode)
 
@@ -2771,23 +2830,23 @@ class Panel(QWidget):
     def _fill_menu(self):
         self.menu.clear()
         self.menu.setStyleSheet(theme.style(MENU_STYLE))
-        styles = self.menu.addMenu("Writing style")
+        styles = self.menu.addMenu(tr("Writing style"))
         group = QActionGroup(styles)
         for name, (_, _, title) in STYLES.items():
-            a = QAction(title, styles, checkable=True, checked=name == self.style_name)
+            a = QAction(tr(title), styles, checkable=True, checked=name == self.style_name)
             a.triggered.connect(lambda _, name=name: self.set_style(name))
             group.addAction(a)
             styles.addAction(a)
-        recent = self.menu.addMenu("Copy a recent text")
+        recent = self.menu.addMenu(tr("Copy a recent text"))
         recent.setEnabled(bool(self.recent))
         for text in self.recent:
             short = text if len(text) <= 50 else text[:50].rsplit(" ", 1)[0] + "…"
             recent.addAction(short.replace("&", "&&"), lambda text=text: self.copy(text))
-        self.menu.addAction("Languages…", lambda: self.open_settings("languages"))
-        self.menu.addAction("My words…", lambda: self.open_settings("words"))
-        self.menu.addAction("Settings…", lambda: self.open_settings())
+        self.menu.addAction(tr("Languages…"), lambda: self.open_settings("languages"))
+        self.menu.addAction(tr("My words…"), lambda: self.open_settings("words"))
+        self.menu.addAction(tr("Settings…"), lambda: self.open_settings())
         self.menu.addSeparator()
-        self.menu.addAction("Quit", QApplication.quit)
+        self.menu.addAction(tr("Quit"), QApplication.quit)
 
     def _left(self):
         if self.state == "recording":
@@ -2818,10 +2877,10 @@ class Panel(QWidget):
         self.window_open.raise_()
         self.window_open.activateWindow()
 
-    def open_welcome(self):
+    def open_welcome(self, step=0):
         if self.welcome is None:
             self.welcome = Welcome(self)
-        self.welcome.show_step(self.welcome.step if self.welcome.isVisible() else 0)
+        self.welcome.show_step(self.welcome.step if self.welcome.isVisible() else step)
         self.welcome.show()
         self.welcome.raise_()
         self.welcome.activateWindow()
@@ -2838,17 +2897,17 @@ class Panel(QWidget):
         return problem
 
     def _show_shortcut(self):
-        how = f" Or hold {self.shortcut} while you speak." if self.shortcut else ""
-        self.logo.setToolTip(f"Click to start and to finish.{how}")
+        self.logo.setToolTip(tr("Click to start and to finish. Or hold {shortcut} while you speak.", shortcut=self.shortcut)
+                             if self.shortcut else tr("Click to start and to finish."))
 
     def copy(self, text):
         QGuiApplication.clipboard().setText(text)
-        self.say("Copied. Paste it where you want it.", 4)
+        self.say(tr("Copied. Paste it where you want it."), 4)
 
     def _show_buttons(self):
         recording = self.state == "recording"
-        for button, idle, busy in ((self.left, ("settings", "Settings. Right-click the bar for a quick menu"), ("finish", "Finish")),
-                                   (self.right, ("quit", "Quit"), ("cancel", "Cancel: throw this recording away"))):
+        for button, idle, busy in ((self.left, ("settings", tr("Settings. Right-click the bar for a quick menu")), ("finish", tr("Finish"))),
+                                   (self.right, ("quit", tr("Quit")), ("cancel", tr("Cancel: throw this recording away")))):
             icon, tip = busy if recording else idle
             button.setIcon(self.icons[icon])
             polish(button, icon if recording else "round")
@@ -2867,7 +2926,7 @@ class Panel(QWidget):
             self.limit.stop()
             self.wave.clear()
         if state == "finishing":
-            self.status.setText("Writing…")
+            self.status.setText(tr("Writing…"))
         elif state == "idle":
             self.tick.stop()
             self.idle_since = time.monotonic()
@@ -2898,7 +2957,7 @@ class Panel(QWidget):
     def _start(self):
         if not self.engine.languages:
             if self.library.busy():
-                self.say(f"Your language is being downloaded: {self.library.fraction:.0%}. One moment.", 4)
+                self.say(tr("Your language is being downloaded: {percent}. One moment.", percent=f"{self.library.fraction:.0%}"), 4)
             elif self.library.codes:
                 self.open_settings("languages")
             else:
@@ -2917,7 +2976,7 @@ class Panel(QWidget):
         self.engine.send(b"S", self.choice.encode())
         self.recorder.start()
         self._set_state("recording")
-        self.status.setText("Starting…")
+        self.status.setText(tr("Starting…"))
         self.silence.start()
         self.limit.start()
         self.tick.start()
@@ -2957,7 +3016,7 @@ class Panel(QWidget):
 
     def _check_sound(self):
         if self.peak < 0.002:
-            self.say(NO_SOUND, 0)
+            self.say(tr(NO_SOUND), 0)
 
     def _recorder_stopped(self, problem):
         if self.state == "idle":
@@ -3008,13 +3067,13 @@ class Panel(QWidget):
             return
         if not text:
             self.writer.finish("")
-            self.say(NO_SOUND if self.peak < 0.002 else "No speech heard.")
+            self.say(tr(NO_SOUND) if self.peak < 0.002 else tr("No speech heard."))
             return
         text = self._styled(text)
         self.recent = [text, *(t for t in self.recent if t != text)][:RECENT]
         self.changed.emit()
         if self.timed_out and self.mode == "end":
-            self._give_up(f"Stopped after {MAX_SECONDS // 60} minutes. The text was copied: paste it where you want it.")
+            self._give_up(tr("Stopped after {minutes} minutes. The text was copied: paste it where you want it.", minutes=MAX_SECONDS // 60))
             QGuiApplication.clipboard().setText(text)
             return
         self.writer.finish(text)
@@ -3026,14 +3085,14 @@ class Panel(QWidget):
         if problem:
             self.say(problem, 10)
         elif self.discarded:
-            self.say("Cancelled. The text from before you typed or clicked was left." if self.writer.kept else "Cancelled.", 4)
+            self.say(tr("Cancelled. The text from before you typed or clicked was left.") if self.writer.kept else tr("Cancelled."), 4)
         elif self.writer.unfinished:
-            self.say("You typed or clicked while speaking, so some words were not corrected. The correct text is in ⚙ > Recent "
-                     "texts.", 10)
+            self.say(tr("You typed or clicked while speaking, so some words were not corrected. The correct text is in ⚙ > Recent "
+                     "texts."), 10)
         elif self.writer.late:
-            self.say("This window was very slow, so words may be missing. The full text is in ⚙ > Recent texts.", 10)
+            self.say(tr("This window was very slow, so words may be missing. The full text is in ⚙ > Recent texts."), 10)
         elif self.timed_out:
-            self.say(f"Stopped after {MAX_SECONDS // 60} minutes.")
+            self.say(tr("Stopped after {minutes} minutes.", minutes=MAX_SECONDS // 60))
 
     def _give_up(self, why):
         """What has been written stays."""
@@ -3046,7 +3105,7 @@ class Panel(QWidget):
             self.discarded = True
             self.recorder.stop()
         self._give_up(why)
-        self.status.setText("Stopped")
+        self.status.setText(tr("Stopped"))
         self.logo.show_mode("idle")
 
     def can_restart(self):

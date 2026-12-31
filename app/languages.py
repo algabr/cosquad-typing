@@ -12,9 +12,11 @@ import zlib
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
+from texts import later, tr
+
 SOURCE = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/{revision}/models/"
 
-Language = collections.namedtuple("Language", "base name native pack error unit variants")
+Language = collections.namedtuple(tr("Language"), "base name native pack error unit variants")
 
 
 def _language(base, name, native, pack, error, unit="words", variants=()):
@@ -150,18 +152,20 @@ PACKS = {
 def quality(language):
     """A word for how good the text will be, and what it is based on."""
     if language.error is None:
-        return "Not tested", "The makers of the model give no numbers for this language."
+        return tr("Not tested"), tr("The makers of the model give no numbers for this language.")
     limits = (9, 15, 22) if language.unit == "words" else (6, 10, 15)
-    word = ("Very good", "Good", "Fair", "Basic")[sum(language.error > limit for limit in limits)]
-    return word, f"In a test by the makers of the model, about {round(language.error)} of 100 {language.unit} were wrong."
+    word = (later("Very good"), later("Good"), later("Fair"), later("Basic"))[sum(language.error > limit for limit in limits)]
+    test = (later("In a test by the makers of the model, about {number} of 100 words were wrong.") if language.unit == "words" else
+            later("In a test by the makers of the model, about {number} of 100 characters were wrong."))
+    return tr(word), tr(test, number=round(language.error))
 
 
-def find(text):
-    """The languages whose English or own name, variant or code fits the text."""
+def find(text, also=lambda language: language.name):
+    """The languages whose English or own name, another one, a variant or the code fits the text."""
     text = text.strip().lower()
 
     def fits(language):
-        names = [language.name, language.native, *(name for _, name in language.variants if name)]
+        names = [language.name, language.native, also(language), *(n for _, name in language.variants if name for n in (name, tr(name)))]
         return any(text in name.lower() for name in names) or text == language.base
 
     return [language for language in LANGUAGES.values() if fits(language)]
@@ -273,7 +277,7 @@ class Library(QObject):
             self._drop(pack)
             self._get(pack)
         else:
-            self.problems[pack] = "This language can't be loaded on this computer."
+            self.problems[pack] = tr("This language can't be loaded on this computer.")
         self.changed.emit()
 
     def _drop(self, pack):
@@ -316,10 +320,10 @@ class Library(QObject):
         try:
             os.makedirs(self.folder, exist_ok=True)
             if shutil.disk_usage(self.folder).free < self.SPACE:
-                return self._failed(f"The disk is full: {self.SPACE // 1_000_000} MB are needed.")
+                return self._failed(tr("The disk is full: {size} MB are needed.", size=self.SPACE // 1000000))
             self.file = open(self.part, "ab" if resumed else "wb")
         except OSError as e:
-            return self._failed(f"Can't save it: {e.strerror}.")
+            return self._failed(tr("Can't save it: {why}.", why=e.strerror))
         if self.network is None:
             self.network = QNetworkAccessManager(self)
         request = QNetworkRequest(QUrl(self.source.rstrip("/") + f"/{pack}.tzf.gz"))
@@ -346,14 +350,14 @@ class Library(QObject):
             self.file.truncate(0)
         self.received += len(data)
         if self.received > PACKS[self.current][0]:
-            return self._failed("The download was damaged.")
+            return self._failed(tr("The download was damaged."))
         self.sum.update(data)
         try:
             self.file.write(self.unpack.decompress(data))
         except zlib.error:
-            return self._failed("The download was damaged.")
+            return self._failed(tr("The download was damaged."))
         except OSError as e:
-            return self._failed(f"Can't save it: {e.strerror}.")
+            return self._failed(tr("Can't save it: {why}.", why=e.strerror))
         self.fraction = self.received / PACKS[self.current][0]
         self.progress.emit(self.current, self.fraction)
 
@@ -362,36 +366,36 @@ class Library(QObject):
         if error != QNetworkReply.NetworkError.NoError:
             errors = QNetworkReply.NetworkError
             if error in (errors.ContentNotFoundError, errors.ContentGoneError, errors.ContentAccessDenied):
-                return self._failed("This file isn't offered any more. Update Voice Typing.")
+                return self._failed(tr("This file isn't offered any more. Update Voice Typing."))
             if error in (errors.OperationCanceledError, errors.TimeoutError):
-                return self._failed("The connection was lost.", later=True)
+                return self._failed(tr("The connection was lost."), again=True)
             if reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute):
-                return self._failed("The server has a problem.", later=True)
-            return self._failed("No internet connection.", later=True)
+                return self._failed(tr("The server has a problem."), again=True)
+            return self._failed(tr("No internet connection."), again=True)
         self._read()
         if self.current is None:
             return  # failed while reading the rest
         pack = self.current
         if self.sum.hexdigest() != PACKS[pack][1]:
-            return self._failed("The download was damaged.")
+            return self._failed(tr("The download was damaged."))
         try:
             self.file.write(self.unpack.flush())
             self.file.close()  # without waiting for the disk: a file lost in a power cut is noticed and downloaded again
             os.replace(self.part, self.path(pack))
         except OSError as e:
-            return self._failed(f"Can't save it: {e.strerror}.")
+            return self._failed(tr("Can't save it: {why}.", why=e.strerror))
         self.problems.pop(pack, None)
         self._close()
         self.changed.emit()
         self._next()
 
-    def _failed(self, why, later=False):
-        self.problems[self.current] = why + (" Trying again soon." if later else "")
-        if later:
+    def _failed(self, why, again=False):
+        self.problems[self.current] = tr("{problem} Trying again soon.", problem=why) if again else why
+        if again:
             self.again.start()
             if self.received:
                 self.interrupted = self.current, self.received, self.sum, self.unpack
-        self._close(keep=later)
+        self._close(keep=again)
         self.changed.emit()
         self._next()
 

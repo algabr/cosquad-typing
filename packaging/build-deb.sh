@@ -10,7 +10,7 @@ root="$work/root"
 lib="$root/usr/lib/voice-typing"
 install -Dm755 -s engine/target/release/voice-engine "$lib/voice-engine"
 install -Dm755 app/voice_typing.py "$lib/voice_typing.py"
-install -Dm644 app/languages.py "$lib/languages.py"
+install -m644 app/languages.py app/texts.py "$lib/"
 for m in silero_vad.onnx tinylid.bin; do
     install -Dm644 "../tinyasr-models/$m" "$lib/models/$m"
 done
