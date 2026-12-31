@@ -2,8 +2,22 @@
 """Voice Typing: hold or tap a shortcut, or click a small bar, speak, and the text goes where your cursor is.
 
 Everything runs on this computer: pw-record hears the microphone, voice-engine recognizes the speech, and xdotool
-presses the keys that write the text. Recordings are never saved. Needs an X11 desktop.
+presses the keys that write the text. Recordings are never saved. Works on X11 and, with wayland.py, on Wayland desktops.
 """
+
+import sys
+
+if __name__ == "__main__" and sys.argv[1:] == ["--toggle"]:  # a shortcut of the desktop: answer before the big modules are loaded
+    import os
+    import socket
+    import tempfile
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(f"{tempfile.gettempdir()}/voice-typing-{os.getuid()}")
+            s.sendall(b"toggle")
+        sys.exit()
+    except OSError:
+        pass  # it isn't running
 
 import argparse
 import array
@@ -17,7 +31,6 @@ import signal
 import string
 import struct
 import subprocess
-import sys
 import time
 import unicodedata
 from difflib import SequenceMatcher
@@ -27,14 +40,15 @@ from PyQt6.QtCore import (QEvent, QLocale, QLoggingCategory, QMimeData, QObject,
 from PyQt6.QtGui import (QAction, QActionGroup, QClipboard, QColor, QCursor, QFontMetrics, QGuiApplication, QIcon, QLinearGradient, QPainter,
                          QPainterPath, QPalette, QPen, QPixmap, QRegion)
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
-                             QLineEdit, QMenu, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
-                             QSystemTrayIcon, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QDialog, QFrame, QGraphicsOpacityEffect, QGridLayout,
+                             QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+                             QSizePolicy, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from texts import EXAMPLES, NAMES, later, texts, tr
+from wayland import Desktop, Held
 from languages import BASES, LANGUAGES, Library, find, megabytes, quality
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_SHORTCUT = "Ctrl+Shift+Space"
 STYLES = {  # the title, what it means, the short title
@@ -55,6 +69,7 @@ TERMINALS = {
     "qterminal", "xfce4-terminal", "gnome-terminal", "gnome-terminal-server", "konsole", "terminator", "tilix", "kitty",
     "alacritty", "org.wezfurlong.wezterm", "wezterm", "lxterminal", "mate-terminal", "terminology", "ghostty",
     "com.mitchellh.ghostty", "ptyxis", "org.gnome.ptyxis", "guake", "tilda", "yakuake", "deepin-terminal",
+    "foot", "footclient", "org.gnome.terminal", "org.gnome.console", "org.kde.konsole", "org.xfce.terminal", "com.raggesilver.blackbox",
 }
 # These paste with Shift+Insert. VS Code has both an editor and a terminal, and it works in both.
 OLD_TERMINALS = {"xterm", "uxterm", "urxvt", "rxvt", "st-256color"}
@@ -572,7 +587,7 @@ class Hotkey(QObject):
         self.event = (ctypes.c_long * 24)()
         self.notifier = QSocketNotifier(self.x.lib.XConnectionNumber(self.x.display), QSocketNotifier.Type.Read, self)
         self.notifier.activated.connect(self.read)
-        self.watch = QTimer(self, interval=20)
+        self.watch = Held(self)
         self.watch.timeout.connect(self._still_down)
 
     def set(self, shortcut):
@@ -638,12 +653,12 @@ class Hotkey(QObject):
             self.x.lib.XSync(self.x.display, 0)
             if self.down_at is None:
                 self.down_at, self.down_code = time.monotonic(), code
-                self.watch.start()
+                self.watch.begin()
                 self.pressed.emit()
 
     def _still_down(self):
         if self.down_at is not None and not self.x.key_down(self.down_code):
-            held = time.monotonic() - self.down_at
+            held = self.watch.end()
             self.let_go()
             self.released.emit(int(held * 1000))
 
@@ -669,8 +684,8 @@ class Transcript(QMimeData):
         return super().retrieveData(mime, kind)
 
 
-def copy_of_clipboard(clipboard):
-    source = clipboard.mimeData()
+def copy_of_clipboard(clipboard, mode=QClipboard.Mode.Clipboard):
+    source = clipboard.mimeData(mode)
     if source is None or not source.formats():
         return None
     copy = QMimeData()
@@ -782,10 +797,16 @@ class Writer(QObject):
         classes = self.x.window_classes(self.window)
         self.keys, self.terminal = paste_keys(classes), is_terminal(classes)
         self.program, self.slowness = tuple(classes) or self.window, 0.0
+        if not all(self._codes()):  # no V, such as on an Arabic keyboard without English. All programs know these keys too
+            self.keys = "shift+Insert"
+            self.program = self.program, self.keys  # it may read the clipboard differently then
         if self.window and self.program not in self.talkers:
             self.ping.ask(self.window)  # only to find out; nothing waits for this answer
         self.touches.start()
         return bool(self.window)
+
+    def _codes(self):
+        return [self.x.keycode({"ctrl": "Control_L", "shift": "Shift_L"}.get(k, k)) for k in self.keys.split("+")]
 
     def write(self, text, certain):
         """Writes the text so far. A difference after the first `certain` characters is not corrected yet."""
@@ -874,7 +895,7 @@ class Writer(QObject):
         if not self.insert:
             return self._pressed(True)
         self.touches.expect(1)
-        codes = [self.x.keycode({"ctrl": "Control_L", "shift": "Shift_L"}.get(k, k)) for k in self.keys.split("+")]
+        codes = self._codes()
         if all(codes):
             layout = self.x.layout()
             if layout:
@@ -883,7 +904,7 @@ class Writer(QObject):
             if layout:
                 self.x.layout(layout)
             self._pressed(True)
-        else:  # the keyboard layout has no V: xdotool puts one there for a moment
+        else:  # the keyboard was changed meanwhile and has no V: xdotool puts one there for a moment
             self.process.start("xdotool", ["key", "--clearmodifiers", self.keys])
 
     def _pressed(self, ok):
@@ -972,6 +993,166 @@ class Writer(QObject):
     @property
     def idle(self):
         return not self.window and not self.busy and not self.offers
+
+
+class SharedClipboard:
+    """The clipboard by way of X11, for GNOME: it passes it on to Wayland programs. Does what wayland.Clipboard does."""
+
+    def __init__(self):
+        self.clipboard = QGuiApplication.clipboard()
+        self.offers = []
+
+    def keep(self, then):
+        then({m: copy_of_clipboard(self.clipboard, m) for m in (QClipboard.Mode.Clipboard, QClipboard.Mode.Selection)})
+
+    def pass_text(self, text):
+        self.offers = [Transcript(text), Transcript(text)]
+        for offer, mode in zip(self.offers, (QClipboard.Mode.Clipboard, QClipboard.Mode.Selection)):
+            self.clipboard.setMimeData(offer, mode)
+
+    @property
+    def reads(self):
+        return sorted(at for o in self.offers for at in o.reads)
+
+    def sure(self, pressed_at):
+        """See wayland.Clipboard. GNOME itself reads everything new at once, so later it was the window."""
+        return all(any(at <= pressed_at for at in o.reads) for o in self.offers)
+
+    def owned(self, _selection=False):
+        return self.clipboard.ownsClipboard()
+
+    def copy(self, text):
+        self.clipboard.setText(text)
+
+    def put_back(self, kept):
+        for mode, contents in kept.items():
+            if self.clipboard.ownsClipboard() if mode == QClipboard.Mode.Clipboard else self.clipboard.ownsSelection():
+                if contents is None:
+                    self.clipboard.clear(mode)
+                else:
+                    self.clipboard.setMimeData(contents, mode)
+        self.offers = []
+
+
+class Paster(QObject):
+    """Writes the whole text where the cursor is, on Wayland. Does what Writer does, but only when the user has finished:
+
+    a Wayland desktop doesn't tell when the user types or clicks, so nothing that was written can safely be taken back.
+    """
+
+    done = pyqtSignal(str)  # the text has been written: "", or what went wrong
+    kept, unfinished, late = "", False, False  # see Writer
+
+    def __init__(self, desktop):
+        super().__init__()
+        self.desktop, self.clipboard, self.keyboard = desktop, desktop.clipboard, desktop.keyboard
+        self.held = lambda: False
+        self.saved = None  # what the user had in the clipboard
+        self.poll = QTimer(self, interval=15)
+        self.poll.timeout.connect(lambda: self.step())
+        self.restore = QTimer(self, singleShot=True, interval=700)
+        self.restore.timeout.connect(self._put_back)
+        self.window, self.terminal, self.full, self.pressed_at = 0, False, None, 0
+
+    def begin(self):
+        self.window, self.terminal, self.full = 0, False, None
+        if self.keyboard:
+            self.keyboard.open()
+
+    def bind(self):
+        windows = self.desktop.windows
+        self.window = (windows.active or 0) if windows.available else 1
+        self.terminal = is_terminal([windows.program])
+        return bool(self.window)
+
+    def finish(self, text):
+        """Writes the text. With "", nothing is written."""
+        self.full = text
+        field = QApplication.focusWidget() if QApplication.activeWindow() else None
+        if text and isinstance(field, (QLineEdit, QPlainTextEdit)) and not field.isReadOnly():  # a window of this app
+            (field.insert if isinstance(field, QLineEdit) else field.insertPlainText)(text + gap(text))
+            text = ""
+        if not text:
+            return self._end("")
+        if not self.window:
+            return self._copy(tr("Click where the text should go first. It was copied instead."))
+        self.since = time.monotonic()
+        self.step = self._wait_for_keyboard
+        self.poll.start()
+
+    def _wait_for_keyboard(self):
+        """The desktop may be asking the user for the permission just now."""
+        state = self.keyboard.state if self.keyboard else "closed"
+        if state == "open":
+            self.poll.stop()
+            if self.restore.isActive():  # the last text is still in the clipboard, and `saved` has what the user had
+                self.restore.stop()
+                self._offer(self.saved)
+            else:
+                self.clipboard.keep(self._offer)
+        elif state == "closed" or time.monotonic() - self.since > 60:
+            self._copy(tr("Typing isn't allowed, so the text was copied instead. You can change that in ⚙ > General."))
+
+    def _offer(self, saved):
+        if not self.window:
+            return  # given up meanwhile
+        self.saved = saved
+        self.clipboard.pass_text(self.full + gap(self.full))
+        self.since = time.monotonic()
+        self.step = self._press
+        self.poll.start()
+
+    def _press(self):
+        now = time.monotonic()
+        # Clipboard managers read a new text at once: let them go first. And with Ctrl still down, the keys would mean something else.
+        if now - self.since < 0.15 or now - self.since < 5 and self.held():
+            return
+        if not self.keyboard.press():
+            return self._copy(tr("Couldn't press the paste keys, so the text was copied instead."))
+        self.pressed_at = now
+        self.step = self._check
+
+    def _check(self):
+        now = time.monotonic()
+        reads = [at for at in self.clipboard.reads if at > self.pressed_at]
+        if reads:
+            if now - max(reads) > 0.12:
+                self.restore.setInterval(int(1000 * max(0.7, min(3, 4 * (max(reads) - self.pressed_at)))))
+                self._end("")
+        elif not self.clipboard.owned():  # the user copied something at that very moment
+            self._copy(tr("The text couldn't be written, so it was copied instead."))
+        elif now - self.pressed_at > 4:
+            self._copy(tr("This window didn't take the text, so it was copied instead."))
+
+    def _copy(self, why):
+        self.saved = None
+        self.clipboard.copy(self.full)
+        self._end(why)
+
+    def _end(self, problem):
+        self.abandon()
+        self.done.emit(problem)
+
+    def abandon(self):
+        self.window = 0
+        self.poll.stop()
+        if self.keyboard:
+            self.keyboard.rest()
+        if self.saved is not None:
+            self.restore.start()
+
+    def _put_back(self):
+        now = time.monotonic()
+        waited, unread = now - self.pressed_at, now - max(self.clipboard.reads, default=0)
+        # A slow window may not have read the text yet. It would then paste what the user had before. But some programs read all the time.
+        if waited < 6 and not self.clipboard.sure(self.pressed_at) or waited < 8 and unread < 0.5:
+            return self.restore.start(300)
+        self.clipboard.put_back(self.saved)
+        self.saved = None
+
+    @property
+    def idle(self):
+        return not self.window and not self.restore.isActive()
 
 
 # ---------------------------------------------------------------- recording and recognition
@@ -1525,7 +1706,8 @@ class Row(QWidget):
         words = QVBoxLayout()
         words.setSpacing(2)
         words.addWidget(label(title))
-        words.addWidget(label(about, "about", wrap=True))
+        self.about = label(about, "about", wrap=True)
+        words.addWidget(self.about)
         box.addLayout(words, 1)
         box.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -1647,9 +1829,13 @@ class GeneralPage(Page):
     def __init__(self, panel):
         super().__init__(panel, tr("General"), tr("Your shortcut and language, and how the app looks."))
         self.keys = KeyCaps()
-        self.change = ShortcutButton(panel.hotkey)
-        self.change.chosen.connect(self._change)
-        self.change.asking.connect(self._asking)
+        desktop = panel.desktop
+        if desktop:
+            self.change = button(tr("Change"), self._configure)
+        else:
+            self.change = ShortcutButton(panel.hotkey)
+            self.change.chosen.connect(self._change)
+            self.change.asking.connect(self._asking)
         shortcut = QWidget()
         column = QVBoxLayout(shortcut)
         column.setContentsMargins(0, 0, 0, 0)
@@ -1661,7 +1847,23 @@ class GeneralPage(Page):
         column.addLayout(row)
         self.result = label(tr(self.HOW), "about", wrap=True)
         column.addWidget(self.result)
-        self.column.addWidget(Box(shortcut))
+        self.typing = None
+        rows = [shortcut]
+        if desktop:
+            self.line = QWidget()
+            row = QHBoxLayout(self.line)
+            row.setContentsMargins(0, 0, 0, 0)
+            line = QLineEdit(desktop.line, readOnly=True)
+            line.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            line.setCursorPosition(0)
+            row.addWidget(line, 1)
+            row.addWidget(button(tr("Copy"), lambda: panel.copy(desktop.line)))
+            column.addWidget(self.line)
+            if desktop.asks:
+                self.typing = button(tr("Allow"), lambda: desktop.keyboard.open(again=True))
+                self.typing_row = Row(tr("Type into other apps"), " ", self.typing)
+                rows.append(self.typing_row)
+        self.column.addWidget(Box(*rows))
 
         both = QWidget()
         row = QHBoxLayout(both)
@@ -1696,8 +1898,23 @@ class GeneralPage(Page):
 
     HOW = later("Hold it while you speak. Or tap it to start, and tap it again to finish.")
 
+    def _configure(self):
+        self.panel.desktop.shortcut.configure(
+            lambda problem: problem and self._say(tr("Change it in the keyboard settings of your desktop."), "about"))
+
     def refresh(self):
         self.keys.show_keys(self.panel.shortcut)
+        desktop = self.panel.desktop
+        if desktop:
+            own = bool(self.panel.shortcut)
+            self.keys.setVisible(own)
+            self.change.setVisible(own)
+            self.line.setVisible(not own)
+            self._say(tr(self.HOW) if own else tr("Your desktop takes shortcuts only in its own settings. Add this line there:"))
+            if self.typing:
+                on = desktop.keyboard.allowed or desktop.keyboard.state == "open"
+                self.typing.setVisible(not on)
+                self.typing_row.about.setText(tr("Your desktop allows it.") if on else tr("Not allowed yet: the text is only copied."))
         self.language.setText(self.panel.language_name() + "  ▾")
         self.app_language.setText(NAMES.get(texts.choice, tr("Automatic")) + "  ▾")
         self.login.setChecked(os.path.exists(AUTOSTART))
@@ -1956,17 +2173,28 @@ class WritingPage(Page):
             card = self.cards[name] = StyleCard(name)
             card.clicked.connect(lambda _, name=name: panel.set_style(name))
             self.column.addWidget(card)
+        if not panel.live:
+            for name in ("careful", "fast"):
+                self.cards[name].setEnabled(False)
+                self.cards[name].setCursor(Qt.CursorShape.ArrowCursor)
+                faded = QGraphicsOpacityEffect(self.cards[name])
+                faded.setOpacity(0.4)
+                self.cards[name].setGraphicsEffect(faded)
+            self.column.insertWidget(2, label(tr("On this desktop, the text can only appear when you stop."), "title", wrap=True))
         self.terminal = Switch(panel.set_terminal_style)
-        self.column.addWidget(Box(Row(tr("Write commands in terminals"), tr("One sentence is written “list all files”, not “List all files.”"),
-                                      self.terminal)))
+        about = tr("One sentence is written “list all files”, not “List all files.”")
+        if panel.desktop and not panel.desktop.windows.available:
+            self.terminal.setEnabled(False)
+            about = tr("Not here: this desktop doesn't tell which app is in use.")
+        self.column.addWidget(Box(Row(tr("Write commands in terminals"), about, self.terminal)))
         self.column.addStretch(1)
         self.step = 0
         self.timer = QTimer(self, interval=450)
         self.timer.timeout.connect(self._move)
 
     def refresh(self):
-        self.cards[self.panel.style_name].setChecked(True)
-        self.terminal.setChecked(self.panel.terminal_style)
+        self.cards[self.panel.style_name if self.panel.live else "end"].setChecked(True)
+        self.terminal.setChecked(self.panel.terminal_style and self.terminal.isEnabled())
 
     def showEvent(self, _):
         self.step = -1
@@ -2122,7 +2350,7 @@ class RecentPage(Page):
             self.rows.addWidget(label(tr("Nothing yet. What you say appears here, so you can copy it again."), "about", wrap=True))
 
     def _copy(self, text, copy):
-        QGuiApplication.clipboard().setText(text)
+        self.panel.to_clipboard(text)
         copy.setText(tr("✓ Copied"))
         back = QTimer(copy, singleShot=True, interval=1500)  # goes away with the button
         back.timeout.connect(lambda: copy.setText(tr("Copy")))
@@ -2176,11 +2404,12 @@ class SettingsWindow(QDialog):
             menu.addWidget(one_of(b))
         menu.addStretch(1)
         menu.addWidget(label("  " + tr("Version {version}", version=VERSION), "about"))
-        room = QGuiApplication.primaryScreen().availableSize()
-        self.resize(min(880, room.width() - 20), min(620, room.height() - 50))
         panel.changed.connect(self.refresh)
         theme.changed.connect(self._dress)
         self._dress()
+        room = QGuiApplication.primaryScreen().availableSize()
+        height = 690 if panel.desktop and panel.desktop.asks else 620  # there, a page has one row more
+        self.resize(min(692 + self.side.width(), room.width() - 20), min(height, room.height() - 50))
         self.show_page("general")
         self.refresh()
 
@@ -2290,7 +2519,8 @@ class Welcome(QDialog):
         return page
 
     def _sentence_page(self):
-        page, column = self._page(tr("Say your first sentence"), tr("Click in the box, hold these keys while you speak, and let go to finish:"))
+        page, column = self._page(tr("Say your first sentence"), "")
+        self.how = column.itemAt(column.count() - 1).widget()
         self.keys = KeyCaps()
         column.addWidget(self.keys)
         self.box = QPlainTextEdit()
@@ -2312,9 +2542,19 @@ class Welcome(QDialog):
         self.back.setVisible(step > 0)
         self.next.setText(tr("Next") if step < 2 else tr("Done"))
         self._listen(step == 1)
-        self.keys.show_keys(self.panel.shortcut)
+        if step == 2:
+            self.panel.ask_desktop()
+        self.show_shortcut()
         self._show_download()
         (self.list.search if step == 0 else self.box if step == 2 else self.next).setFocus()
+
+    def show_shortcut(self):
+        """Without one, the microphone in the bar does the same."""
+        shortcut = self.panel.shortcut
+        self.keys.show_keys(shortcut)
+        self.keys.setVisible(bool(shortcut) or not self.panel.desktop)
+        self.how.setText(tr("Click in the box, hold these keys while you speak, and let go to finish:") if shortcut else
+                         tr("Click in the box, then click the microphone in the bar and speak. Click it again to finish."))
 
     def _next(self):
         if self.step < 2:
@@ -2408,10 +2648,13 @@ class Panel(QWidget):
     ROW = 46  # the height of the bar without a message, and the width of the small shape
     changed = pyqtSignal()  # a setting or the recent texts
 
-    def __init__(self, settings, shortcut):
-        # Never takes the focus, so the cursor stays where the text should go.
+    def __init__(self, settings, shortcut, desktop=None):
+        # Never takes the focus, so the cursor stays where the text should go. Wayland desktops only leave the bar on top of all
+        # windows, and where the user put it, if they don't manage it.
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+                         | Qt.WindowType.WindowDoesNotAcceptFocus
+                         | (Qt.WindowType.X11BypassWindowManagerHint if desktop else Qt.WindowType.Widget))
+        self.desktop = desktop  # on Wayland
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Voice Typing")
@@ -2460,17 +2703,29 @@ class Panel(QWidget):
         self.tick = QTimer(self, interval=100)
         self.tick.timeout.connect(self._tick)
         self.x = X11()
+        self.drag_timer = QTimer(self, interval=10)
+        self.drag_timer.timeout.connect(self._follow_pointer)
         self._build()
 
-        self.hotkey = Hotkey()
-        self.hotkey.pressed.connect(self._key_down)
-        self.hotkey.released.connect(self._key_up)
-        self.touches = Touches(self.hotkey)
-        self.writer = Writer(self.x, self.touches)
-        self.writer.held = lambda: self.hotkey.down_at is not None
+        self.wanted_shortcut, problem = shortcut, None
+        if desktop:
+            self.hotkey, self.touches, self.writer = desktop.shortcut, None, Paster(desktop)
+            self.shortcut = None  # until the desktop has answered
+            desktop.changed.connect(self._desktop_changed)
+            desktop.answered.connect(self._desktop_answered)
+        else:
+            self.hotkey = Hotkey()
+            self.touches = Touches(self.hotkey)
+            self.writer = Writer(self.x, self.touches)
+            problem = self.hotkey.set(shortcut)
+            self.shortcut = None if problem else shortcut
+        if self.hotkey:
+            self.hotkey.pressed.connect(self._key_down)
+            self.hotkey.released.connect(self._key_up)
+            self.writer.held = lambda: self.hotkey.down_at is not None or time.monotonic() - getattr(self.hotkey, "released_at", 0) < 0.25
         self.writer.done.connect(self._written)
-        problem = self.hotkey.set(shortcut)
-        self.shortcut = None if problem else shortcut
+        # Can the text appear while the user speaks?
+        self.live = self.touches is not None and self.touches.available
         self._show_shortcut()
         if problem:
             self.say(tr("Can't use {shortcut}: {problem}. Choose another in Settings.", shortcut=shortcut, problem=problem), 0)
@@ -2481,6 +2736,31 @@ class Panel(QWidget):
         self.appear()
         if not self.library.codes:
             self.open_welcome()
+        else:
+            self.ask_desktop()
+
+    def ask_desktop(self):
+        """On some Wayland desktops, the user has to allow the shortcut and the typing. The desktop asks, once."""
+        if self.desktop and not self.desktop.asked:
+            mask, key = parse_shortcut(self.wanted_shortcut)
+            held = [name for name, bit in (("CTRL", CONTROL), ("ALT", ALT), ("SHIFT", SHIFT), ("LOGO", SUPER)) if mask & bit]
+            self.desktop.ask("+".join([*held, key]), tr("Speak"))
+            if self.desktop.asking:
+                self.say(tr("Your desktop asks two things: may Voice Typing use this shortcut, and may it type for you? Please allow both."), 0)
+
+    def _desktop_changed(self):
+        self.shortcut = self.desktop.keys or None
+        self._show_shortcut()
+        if self.welcome is not None:
+            self.welcome.show_shortcut()
+        self.changed.emit()
+
+    def _desktop_answered(self, yes):
+        self._place()
+        if yes:
+            self.say("")
+        else:
+            self.say(tr("The text will only be copied, because typing isn't allowed. You can change that in ⚙ > General."), 10)
 
     def _build(self):
         panel = QWidget(objectName="panel")
@@ -2595,8 +2875,10 @@ class Panel(QWidget):
         """Puts the bar where the user wants it. The logo stays where it is when the rest of the bar comes and goes."""
         if self.dragging:
             self._keep_spot()
-            self.dragging = self.x.pointer_down()
+            self.dragging = self.drag_timer.isActive() if self.desktop else self.x.pointer_down()
         area = (QGuiApplication.screenAt(self.spot + QPoint(self.ROW // 2, self.ROW // 2)) or self.screen()).availableGeometry()
+        if self.desktop and self.desktop.asking:  # not on the buttons of the desktop's questions
+            return self.move(area.center().x() - self.width() // 2, area.top() + 8)
         self.low = self.spot.y() + self.ROW // 2 > area.center().y()
         x = self.spot.x() + (self.ROW - self.width() if self.flipped else 0)
         y = self.spot.y() + (self.ROW - self.height() if self.low else 0)
@@ -2625,7 +2907,7 @@ class Panel(QWidget):
         self._place()
 
     def resizeEvent(self, e):
-        if self.x.composited():
+        if self.desktop or self.x.composited():
             self.clearMask()
         else:  # nothing can be see-through: cut the corners off
             shape = QPainterPath()
@@ -2655,7 +2937,18 @@ class Panel(QWidget):
 
     def _drag(self):
         self.dragging = True
-        self.windowHandle().startSystemMove()
+        if self.desktop:  # which doesn't manage the bar
+            self.grip = QCursor.pos() - self.pos()
+            self.drag_timer.start()
+        else:
+            self.windowHandle().startSystemMove()
+
+    def _follow_pointer(self):
+        if QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+            self.move(QCursor.pos() - self.grip)
+        else:
+            self.drag_timer.stop()
+            self._place()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
@@ -2831,6 +3124,7 @@ class Panel(QWidget):
         self.menu.clear()
         self.menu.setStyleSheet(theme.style(MENU_STYLE))
         styles = self.menu.addMenu(tr("Writing style"))
+        styles.menuAction().setVisible(self.live)  # else there is only one
         group = QActionGroup(styles)
         for name, (_, _, title) in STYLES.items():
             a = QAction(tr(title), styles, checkable=True, checked=name == self.style_name)
@@ -2900,8 +3194,14 @@ class Panel(QWidget):
         self.logo.setToolTip(tr("Click to start and to finish. Or hold {shortcut} while you speak.", shortcut=self.shortcut)
                              if self.shortcut else tr("Click to start and to finish."))
 
+    def to_clipboard(self, text):
+        if self.desktop and not QApplication.activeWindow():  # some desktops only take it from the window in use
+            self.desktop.clipboard.copy(text)
+        else:
+            QGuiApplication.clipboard().setText(text)
+
     def copy(self, text):
-        QGuiApplication.clipboard().setText(text)
+        self.to_clipboard(text)
         self.say(tr("Copied. Paste it where you want it."), 4)
 
     def _show_buttons(self):
@@ -2970,7 +3270,7 @@ class Panel(QWidget):
         self.discarded = self.timed_out = False
         self.partial = None
         self.stable = Stable()
-        self.mode = self.style_name if self.touches.available else "end"
+        self.mode = self.style_name if self.live else "end"
         self.writer.begin()
         self.choice = self.heard_lang = self._choice()
         self.engine.send(b"S", self.choice.encode())
@@ -3074,7 +3374,7 @@ class Panel(QWidget):
         self.changed.emit()
         if self.timed_out and self.mode == "end":
             self._give_up(tr("Stopped after {minutes} minutes. The text was copied: paste it where you want it.", minutes=MAX_SECONDS // 60))
-            QGuiApplication.clipboard().setText(text)
+            self.to_clipboard(text)
             return
         self.writer.finish(text)
 
@@ -3166,7 +3466,7 @@ def main():
         except ValueError as e:
             parser.error(str(e))
     if not os.environ.get("DISPLAY"):
-        sys.exit("Voice Typing needs an X11 desktop: start it from your desktop session.")
+        sys.exit("Voice Typing needs a desktop: start it from your desktop session. On Wayland, it needs XWayland too.")
     os.environ["QT_QPA_PLATFORM"] = "xcb"
     QLoggingCategory.setFilterRules("qt.text.font.db*=false")  # about fonts for the languages' own names
     app = QApplication(sys.argv[:1])
@@ -3196,7 +3496,13 @@ def main():
     settings = QSettings("voice-typing", "voice-typing")
     if args.shortcut:
         settings.setValue("shortcut", args.shortcut)
-    panel = Panel(settings, settings.value("shortcut", DEFAULT_SHORTCUT))
+    desktop = None
+    if os.environ.get("WAYLAND_DISPLAY"):
+        try:
+            desktop = Desktop(settings, SharedClipboard)
+        except OSError as e:
+            print("No Wayland:", e, flush=True)
+    panel = Panel(settings, settings.value("shortcut", DEFAULT_SHORTCUT), desktop)
 
     def request():
         s = server.nextPendingConnection()
@@ -3215,9 +3521,11 @@ def main():
     app.aboutToQuit.connect(panel.shutdown)
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: app.quit())
-    updated = Updated()
+    updated, started = Updated(), time.monotonic()
     tick = QTimer(interval=1000)  # also lets Python see those signals
-    tick.timeout.connect(lambda: app.exit(RESTART) if updated.check() and panel.can_restart() else None)
+    # A lost connection to the Wayland desktop can't be mended: start again, unless that has just happened.
+    lost = lambda: desktop is not None and desktop.wire.closed and time.monotonic() - started > 30
+    tick.timeout.connect(lambda: app.exit(RESTART) if (updated.check() or lost()) and panel.can_restart() else None)
     tick.start()
     app.styleHints().colorSchemeChanged.connect(lambda _: theme.follow())
     result = app.exec()

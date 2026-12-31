@@ -5,6 +5,7 @@ Needs Xvfb, Xephyr, xfwm4, xfce4-panel, xfce4-clipman, qterminal, firefox, chrom
 APP=<folder of voice_typing.py> tests another copy, such as an unpacked package.
 """
 
+import glob
 import http.server
 import json
 import os
@@ -123,7 +124,7 @@ def freeze(process, seconds):
     signal_all(process, signal.SIGCONT)
 
 
-def browser(program, style, slow=False, stall=0):
+def browser(program, style, slow=False, stall=0, keyboard=None):
     def test(n):
         page = ["", ""]
 
@@ -153,6 +154,8 @@ def browser(program, style, slow=False, stall=0):
         d.activate(w)
         time.sleep(2.5)
         x, y, _, h = d.geometry(w)
+        if keyboard:
+            d.run("setxkbmap", "-layout", keyboard)
         on = [slow]
         threading.Thread(target=slowed_down, args=(process, on)).start()
         try:
@@ -710,7 +713,26 @@ def shortcut_taken(n):
     assert until(lambda: any("another app uses it" in s for s in d.said()), 3), d.said()
     env = {k: v for k, v in d.env.items() if k != "DISPLAY"}
     out = sp.run(["/usr/bin/python3", APP + "/voice_typing.py"], env=env, capture_output=True, text=True).stderr
-    assert "needs an X11 desktop" in out, out
+    assert "needs a desktop" in out, out
+
+
+def slow_tap(n):
+    """The app hangs for a moment while the user taps the shortcut: that isn't a hold, which would end the recording."""
+    d = Desk(n, "fast")
+    for hang, hold, wanted in ((0, 0, ["start"]), (1, 0, ["start"]), (0, 0.9, ["start", "stop"])):
+        seen = len(d.events())
+        d.keys.down(SHORTCUT)
+        time.sleep(0.12 + hold)
+        if hang:
+            d.app.send_signal(signal.SIGSTOP)
+        d.keys.up(SHORTCUT)
+        time.sleep(hang)
+        d.app.send_signal(signal.SIGCONT)
+        time.sleep(1)
+        same(f"hang {hang}, hold {hold}", [e[1] for e in d.events()[seen:] if e[1] in ("start", "stop")], wanted)
+        if wanted == ["start"]:
+            d.keys.tap(SHORTCUT)
+        time.sleep(3)
 
 
 def engine_crash(n):
@@ -736,8 +758,8 @@ def update(n):
             if not os.path.exists(source):
                 source = {"voice-engine": HERE + "/../engine/target/release/voice-engine", "models": HERE + "/../../tinyasr-models"}[name]
             os.symlink(os.path.realpath(source), f"{copy}/{name}")
-        for name in ("languages.py", "texts.py"):
-            shutil.copy(f"{APP}/{name}", copy)
+        for file in glob.glob(APP + "/*.py"):
+            shutil.copy(file, copy)
         file = copy + "/voice_typing.py"
         shutil.copy(APP + "/voice_typing.py", file)
         d = Desk(n, app=copy)
@@ -765,12 +787,13 @@ TESTS = {
     "firefox-fast": browser("firefox", "fast"), "firefox-careful": browser("firefox", "careful"),
     "chromium-fast": browser("chromium", "fast"), "chromium-careful": browser("chromium", "careful"),
     "chromium-slow": browser("chromium", "fast", slow=True), "firefox-slow": browser("firefox", "fast", slow=True),
+    "firefox-arabic-keys": browser("firefox", "fast", keyboard="ara"), "chromium-arabic-keys": browser("chromium", "fast", keyboard="ara"),
     "firefox-freezes": browser("firefox", "fast", stall=4.5),
     "chromium-slow-careful": browser("chromium", "careful", slow=True), "bash-prompt": bash_prompt, "xterm": xterm, "real-keyboard": real_keyboard, "typing-and-clicking": typing_and_clicking,
     "changing-windows": changing_windows, "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting,
     "my-words": my_words, "recent-and-panel": recent_and_panel, "silence": silence, "no-microphone": no_microphone,
     "shortcut-taken": shortcut_taken, "small-shape": small_shape, "languages": languages, "welcome": welcome, "app-language": app_language, "welcome-closed": welcome_closed,
-    "from-an-older-version": from_an_older_version, "damaged-language": damaged_language, "engine-crash": engine_crash, "update": update,
+    "from-an-older-version": from_an_older_version, "damaged-language": damaged_language, "slow-tap": slow_tap, "engine-crash": engine_crash, "update": update,
 }
 
 

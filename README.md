@@ -64,11 +64,28 @@ texts**.
   connected and that the host lets VMware use the microphone.
 - A recording stops by itself after 10 minutes.
 
-Check numbers, times and names before you send: they are the most common mistakes. Needs an X11 desktop.
+Check numbers, times and names before you send: they are the most common mistakes.
+
+### On Wayland
+
+The app works on X11 desktops (such as Xfce and Cinnamon) and on Wayland desktops that have XWayland. On Wayland, programs can't see
+your keys and windows, so a few things are different:
+
+| | GNOME, KDE | Sway, labwc, Hyprland, niri, river |
+|---|---|---|
+| **Shortcut** | Your desktop asks once if the app may have it. Hold or tap | Add the line from the page General to the settings of your desktop. Tap to start and to finish |
+| **Typing** | Your desktop asks once if the app may type. On GNOME, switch on "Allow Remote Interaction" | Works without a question |
+| **Commands in terminals** | No: the desktop doesn't tell which app is in use | Yes |
+
+- The text always appears **when you finish**, in one go. The other two writing styles need X11.
+- If you say no, the text is only copied. The button **Allow** on the page General asks again.
+- The app pastes with Shift+Insert. If a window doesn't take the text, the app says so and leaves the text in the clipboard.
+- What you had in the clipboard comes back about a second later, or after up to 6 seconds if a window may still be busy.
+- Tested with GNOME 51, KDE (KWin 6.7), Sway 1.12 and labwc 0.20. The lines for Hyprland, niri and river are untested.
 
 ## Install, update and remove
 
-    sudo apt install ./voice-typing_0.7.0_amd64.deb
+    sudo apt install ./voice-typing_0.8.0_amd64.deb
     sudo apt remove voice-typing
 
 The app restarts itself a few seconds after an update. The first start after an update from 0.5 or older downloads English
@@ -83,9 +100,11 @@ and Arabic once, because they are no longer part of the package. The languages a
 - `engine/`: the recognizer, a Rust program built on [tinyasr](https://github.com/dkaraush/tinyasr) (`../tinyasr`)
 - `app/`: the bar, shortcut, microphone and writing (Python, PyQt6)
 - `packaging/update-packs.py`: looks up the newest language files and writes their sizes and checksums to `app/languages.py`
+- `app/wayland.py`: the clipboard, the paste keys and the shortcut on Wayland desktops
 - `app/texts.py`: the translations of the app's own texts. A new language is a new column there
-- `tests/`: `test_text.py` checks the text rules, `test_texts.py` the translations, `test_languages.py` the downloads, and `test_desktop.py` tries the app on
-  invisible desktops. It needs unpacked language files in `../tinyasr-models`. The clips are from
+- `tests/`: `test_text.py` checks the text rules, `test_texts.py` the translations, `test_languages.py` the downloads.
+  `test_desktop.py` tries the app on invisible X11 desktops, and `test_wayland.py` on the Wayland desktops that are installed.
+  They need unpacked language files in `../tinyasr-models`. The clips are from
   [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0)
 
 The languages come from [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) on Hugging Face. The app asks that server

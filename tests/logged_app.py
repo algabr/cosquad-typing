@@ -1,6 +1,8 @@
 """Runs the app and writes what it does to ~/events. Arguments: the folder of voice_typing.py, then the app's own."""
+import gc
 import json
 import os
+import signal
 import sys
 import time
 
@@ -35,6 +37,19 @@ note(v.Panel, "_written", lambda p, problem: ["written", problem, p.recent[0] if
 note(v.Panel, "_give_up", lambda p, why: ["gave up", why])
 note(v.Writer, "_change", lambda w, erase, insert, _: ["change", erase, insert])
 note(v.Writer, "_keep", lambda w: ["keep", w.written])
+if hasattr(v, "Paster"):  # on Wayland
+    note(v.Paster, "_offer", lambda w, _: ["change", 0, w.full + v.gap(w.full)])
+    note(v.Paster, "_copy", lambda w, why: ["copied", why, w.keyboard and w.keyboard.state, w.clipboard.reads, w.clipboard.owned() is not None])
+    note(v.Panel, "_desktop_changed", lambda p: ["shortcut", p.desktop.keys])
+    note(v.Panel, "_desktop_answered", lambda p, yes: ["answered", yes])
+
+
+def break_connection(*_):
+    """The desktop closes the connection after a wrong message."""
+    next(o for o in gc.get_objects() if isinstance(o, v.Desktop)).wire.send(99999, 7)
+
+
+signal.signal(signal.SIGUSR1, break_connection)
 v.__file__ = os.path.join(folder, "voice_typing.py")
 sys.argv[0] = v.__file__
 sys.exit(v.main())
