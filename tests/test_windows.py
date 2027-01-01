@@ -459,7 +459,7 @@ def my_words():
     d.button("left")
     window(name=SETTINGS, process=d.app.pid)
     time.sleep(0.5)
-    for keys in ("tab", "shift+tab", "down", "down", "down", "tab"):
+    for keys in ("tab", "shift+tab", "down", "down", "down", "tab", "tab"):
         tap(keys)
         time.sleep(0.2)
     type_text("Cabbage juice")

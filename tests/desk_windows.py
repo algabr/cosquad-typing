@@ -46,7 +46,7 @@ class Input(ctypes.Structure):
 EACH = ctypes.WINFUNCTYPE(w.BOOL, P, w.LPARAM)
 for dll, name, result, args in [
     (user32, "EnumWindows", w.BOOL, [EACH, w.LPARAM]), (user32, "EnumChildWindows", w.BOOL, [P, EACH, w.LPARAM]),
-    (user32, "IsWindowVisible", w.BOOL, [P]), (user32, "GetForegroundWindow", P, []), (user32, "SetForegroundWindow", w.BOOL, [P]),
+    (user32, "IsWindowVisible", w.BOOL, [P]), (user32, "GetForegroundWindow", P, []), (user32, "SetForegroundWindow", w.BOOL, [P]), (user32, "BringWindowToTop", w.BOOL, [P]),
     (user32, "GetWindowTextW", ctypes.c_int, [P, w.LPWSTR, ctypes.c_int]), (user32, "GetClassNameW", ctypes.c_int, [P, w.LPWSTR, ctypes.c_int]),
     (user32, "GetWindowRect", w.BOOL, [P, ctypes.POINTER(w.RECT)]), (user32, "GetWindowThreadProcessId", w.DWORD, [P, ctypes.POINTER(w.DWORD)]),
     (user32, "SendMessageTimeoutW", ctypes.c_ssize_t, [P, w.UINT, w.WPARAM, P, w.UINT, w.UINT, P]),
@@ -254,14 +254,18 @@ def in_use():
 
 
 def activate(window):
-    def now():
-        if in_use() == window:
-            return True
-        tap("nothing")  # only the program that got the last key may do it
-        user32.SetForegroundWindow(window)
-        time.sleep(0.1)
+    """Brings a window to the front: as another program, or else by a click on its title."""
+    def now(by_hand=False):
+        if in_use() != window:
+            tap("nothing")  # only the program that got the last key may do it
+            user32.BringWindowToTop(window)
+            user32.SetForegroundWindow(window)
+            if by_hand:
+                x, y, width, _ = geometry(window)
+                click(x + width // 2, y + 12)
+            time.sleep(0.1)
         return in_use() == window
-    assert until(now, 6), f"{title(window)!r} can't be activated; in use is {title(in_use())!r}"
+    assert until(now, 2) or until(lambda: now(True), 4), f"{title(window)!r} can't be activated; in use is {title(in_use())!r}"
     time.sleep(0.2)
 
 

@@ -2959,6 +2959,8 @@ class Panel(QWidget):
         self.dragging = self.flipped = self.low = self.hovered = False
         self.leave_timer = QTimer(self, singleShot=True, interval=600)
         self.leave_timer.timeout.connect(self._left_alone)
+        self.fit_timer = QTimer(self, singleShot=True, interval=50)
+        self.fit_timer.timeout.connect(self._fit)
         self.tray = QSystemTrayIcon(self)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._tray_clicked)
@@ -3016,9 +3018,7 @@ class Panel(QWidget):
 
     def _place(self):
         """Puts the bar where the user wants it. The logo stays where it is when the rest of the bar comes and goes."""
-        if self.dragging:
-            self._keep_spot()
-            self.dragging = self.drag_timer.isActive() if self.follows else self.x.pointer_down()
+        self._settle()
         area = (QGuiApplication.screenAt(self.spot + QPoint(self.ROW // 2, self.ROW // 2)) or self.screen()).availableGeometry()
         if self.desktop and self.desktop.asking:  # not on the buttons of the desktop's questions
             return self.move(area.center().x() - self.width() // 2, area.top() + 8)
@@ -3028,11 +3028,20 @@ class Panel(QWidget):
         # Always on the screen, whatever its size was last time.
         self.move(max(area.left(), min(x, area.right() + 1 - self.width())), max(area.top(), min(y, area.bottom() + 1 - self.height())))
 
+    def _settle(self):
+        """After a drag, the bar belongs where it is now. Returns whether the drag is over."""
+        if self.dragging:
+            self._keep_spot()
+            self.dragging = self.drag_timer.isActive() if self.follows else self.x.pointer_down()
+        return not self.dragging
+
     def _keep_spot(self):
         self.spot = self.pos() + QPoint(self.width() - self.ROW if self.flipped else 0, self.height() - self.ROW if self.low else 0)
 
     def _fit(self):
         """Shows what has to be seen now: in the small shape only the logo, unless something is going on."""
+        if not self._settle():  # under the user's hand it keeps its size, or it would jump away
+            return self.fit_timer.start()
         whole = (self.shape != "mini" or self.state != "idle" or self.hovered or bool(self.notice.text())
                  or self.menu.isVisible() or self.languages_menu.isVisible())
         area = self.screen().availableGeometry()
