@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 
-from desk_windows import P, Input, KeyInput, activate, kind, clipboard, in_use, key, send, tap, title, until, user32, w, windows
+from desk_windows import P, Input, KeyInput, activate, child, clipboard, in_use, key, kind, send, tap, title, until, user32, w, windows
 from test_windows import picture
 
 EN = "The cabbage juice changes color depending on how acidic, basic or alkaline the chemical is. "
@@ -105,47 +105,32 @@ def attempt(where, ways, ready=lambda: None):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    everything = list(WAYS)
-    keys_only = ["batches of 30", "batches of 5", "one each 20 ms"]
-    file = os.path.join(tempfile.mkdtemp(), "probe.txt")
-    open(file, "w").close()
     for _ in range(3):
         tap("escape")
-    before = windows()
-    notepad = sp.Popen(["notepad.exe", file])
-    n = until(lambda: next((x for x in windows(cls="Notepad") if x not in before), None), 40)
-    time.sleep(4)
+    shell = lambda command: print(sp.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True, creationflags=0x08000000).stdout.strip(), flush=True)
+    shell("(Get-AppxPackage Microsoft.WindowsNotepad).PackageFullName; (Get-AppxPackage -AllUsers Microsoft.WindowsNotepad).PackageFullName; "
+          "Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.WindowsNotepad_8wekyb3d8bbwe 2>&1; (Get-AppxPackage Microsoft.WindowsNotepad).PackageFullName")
+    file = os.path.join(tempfile.mkdtemp(), "probe.txt")
+    open(file, "w").close()
+    for attempts in range(24):
+        before = windows()
+        sp.Popen(["notepad.exe", file])
+        n = until(lambda: next((x for x in windows(cls="Notepad") if x not in before), None), 20)
+        time.sleep(4)
+        if n and child(n, "RichEditD2DPT"):
+            break
+        picture("old-notepad")
+        sp.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+        time.sleep(8)
+    print("the newer Notepad after", attempts, "attempts", flush=True)
     activate(n)
     picture("notepad")
-    attempt("notepad", everything)
-    others = [sp.Popen([sys.executable, "-c", "import time\nend = time.time() + 45\nwhile time.time() < end: pass"]) for _ in range(os.cpu_count())]
-    activate(n)
-    attempt("busy notepad", ["batches of 30", "one each 20 ms", "WM_CHAR", "EM_REPLACESEL, pieces"])
+    attempt("notepad", list(WAYS))
+    picture("notepad-after")
+    others = [sp.Popen([sys.executable, "-c", "import time\nend = time.time() + 100\nwhile time.time() < end: pass"]) for _ in range(os.cpu_count())]
+    attempt("busy notepad", ["batches of 30", "one each 5 ms", "one each 20 ms", "WM_CHAR", "EM_REPLACESEL", "EM_REPLACESEL, pieces", "backspaces"])
     for p in others:
         p.kill()
-    notepad.poll()
-
-    sp.Popen(["explorer.exe", "ms-settings:"])
-    time.sleep(10)
-    tap("ctrl+e")
-    picture("settings")
-    attempt("settings", keys_only)
-    picture("settings-after")
-    sp.Popen(["explorer.exe", "C:\\"])
-    time.sleep(8)
-    attempt("explorer's address", keys_only, lambda: (tap("alt+d"), time.sleep(0.3)))
-    picture("explorer")
-    tap("escape", "escape")
-    tap("win+r")
-    time.sleep(3)
-    attempt("run", keys_only)
-    picture("run")
-    tap("escape")
-    tap("win+s")
-    time.sleep(5)
-    attempt("search", keys_only)
-    picture("search")
-    tap("escape")
 
 
 if __name__ == "__main__":
