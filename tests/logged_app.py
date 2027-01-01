@@ -176,6 +176,24 @@ class Beats(v.QTimer):
         self.timeout.connect(self._beat)
         self.start()
         threading.Thread(target=self._watch, daemon=True).start()
+        threading.Thread(target=self._ask, args=(panel.touches,), daemon=True).start()
+
+    def _ask(self, keys):
+        """Does the thread of the keyboard hook answer?"""
+        thread = next(t.ident for t in threading.enumerate() if t.name == "keys")
+        while True:
+            time.sleep(0.2)
+            done, began = threading.Event(), time.monotonic()
+            keys.work.put(done.set)
+            v.windows.user32.PostThreadMessageW(keys.thread, keys.CALL, 0, 0)
+            if not done.wait(1):
+                frame, places = sys._current_frames().get(thread), []
+                while frame and len(places) < 6:
+                    places.append(f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno} {frame.f_code.co_name}")
+                    frame = frame.f_back
+                log("keys stuck", " < ".join(places) or "the thread has ended")
+                done.wait(60)
+                log("keys stuck", "for", round(time.monotonic() - began, 1))
 
     def _beat(self):
         self.at = time.monotonic()
@@ -223,8 +241,8 @@ if v.WINDOWS and os.environ.get("LEAVE_OUT"):
         return sees(self, k, up)
 
     v.windows.Keys._keep_back = leave_out
-if v.WINDOWS and hasattr(v.windows, "Fingers"):
-    look = v.windows.Fingers.moved_cursor
+if v.WINDOWS and hasattr(v.windows, "Hands"):
+    look = v.windows.Hands.moved_cursor
 
     def looked(self):
         waited, moved = self.waiting, look(self)
@@ -232,7 +250,7 @@ if v.WINDOWS and hasattr(v.windows, "Fingers"):
             log("finger", "moved the cursor" if moved else "was on the bar")
         return moved
 
-    v.windows.Fingers.moved_cursor = looked
+    v.windows.Hands.moved_cursor = looked
 if v.WINDOWS:
     begin = v.Panel.__init__
 

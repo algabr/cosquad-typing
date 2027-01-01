@@ -53,8 +53,17 @@ class Source(ctypes.Structure):  # RAWINPUTDEVICE
     _fields_ = [("page", w.USHORT), ("usage", w.USHORT), ("flags", w.DWORD), ("target", P)]
 
 
-class Report(ctypes.Structure):  # RAWINPUT of a device that is no mouse or keyboard. The data follow
-    _fields_ = [("type", w.DWORD), ("whole", w.DWORD), ("device", P), ("more", w.WPARAM), ("size", w.DWORD), ("count", w.DWORD)]
+class Report(ctypes.Structure):  # RAWINPUT
+    class Kinds(ctypes.Union):
+        class Mouse(ctypes.Structure):
+            _fields_ = [("flags", w.DWORD), ("buttons", w.USHORT)]  # and more
+
+        class Other(ctypes.Structure):
+            _fields_ = [("size", w.DWORD), ("count", w.DWORD)]  # then come the data
+
+        _fields_ = [("mouse", Mouse), ("other", Other)]
+
+    _fields_ = [("type", w.DWORD), ("whole", w.DWORD), ("device", P), ("more", w.WPARAM), ("u", Kinds)]
 
 
 class WaveFormat(ctypes.Structure):
@@ -238,11 +247,12 @@ class System:
         finally:
             kernel32.CloseHandle(handle)
 
-    def presses(self):
+    def presses(self, new=False):
         """A number that grows with every press of a mouse button, and while one is down."""
         with self._asking:
-            # The lowest bit: pressed since this app has last asked, such as by a tap on a touchpad. So this has to ask for all three.
-            if any([user32.GetAsyncKeyState(vk) & 0x8001 for vk in (1, 2, 4)]):
+            # The lowest bit: pressed since anybody has asked. So this has to ask for all three. But it may have been another program
+            # that asked, so Hands also counts them.
+            if any([user32.GetAsyncKeyState(vk) & 0x8001 for vk in (1, 2, 4)]) or new:
                 System._presses += 1
             return System._presses
 
@@ -345,32 +355,45 @@ def repeat_delay():
     return max(250 * (1 + min(delay.value, 3)), sum(slow[2:5]) if slow[1] & 1 else 0)
 
 
-class Fingers:
-    """Notices a finger or a pen on the screen. In many programs, such as all browsers, it moves the cursor without a click.
+class Hands:
+    """What Windows tells about the mouse, and about fingers and pens on the screen, whichever window they are on.
 
-    That happens when the finger leaves the screen, so nothing may be written from its first touch until then. If it is on the
-    bar, the bar says so.
+    A tap on a touchpad can be over before anybody looks whether a button is down. And in many programs, such as all browsers, a
+    finger moves the cursor without a click. That happens when it leaves the screen, so nothing may be written from its first
+    touch until then. If it is on the bar, the bar says so.
     """
 
     MOMENT = 0.35  # s, for the program to move its cursor
     EARLY = 0.1  # s, by which the bar may hear of it before this does
 
-    def __init__(self):
+    def __init__(self, x):
+        self.x = x
         self.window = user32.CreateWindowExW(0, "Static", None, 0, 0, 0, 0, 0, -3, None, None, None)  # HWND_MESSAGE: it only gets messages
+        self.data = ctypes.create_string_buffer(4096)  # the newest report
         self.devices = {}  # what is needed to read the reports of each
         self.touching = self.waiting = False
         self.began = self.latest = self.left = self.on_bar_at = 0.0
 
-    def watch(self, on=True):
+    def watch(self, on):
         self.touching = self.waiting = False
         flags, window = (0x100, self.window) if on else (1, None)  # RIDEV_INPUTSINK: also while another window is in use; RIDEV_REMOVE
-        sources = (Source * 2)(Source(0x0D, 4, flags, window), Source(0x0D, 2, flags, window))  # touch screens and pens
-        if not user32.RegisterRawInputDevices(sources, 2, ctypes.sizeof(Source)):
-            print("No news of fingers:", ctypes.get_last_error(), flush=True)
+        sources = (Source * 3)(*(Source(page, usage, flags, window) for page, usage in ((1, 2), (0x0D, 4), (0x0D, 2))))  # mouse, finger, pen
+        if not user32.RegisterRawInputDevices(sources, 3, ctypes.sizeof(Source)):
+            print("No news of the mouse and of fingers:", ctypes.get_last_error(), flush=True)
 
     def report(self, handle):
-        """A message of Windows: a finger touches the screen, moves, rests or leaves. A pen also sends them from above the screen."""
-        on, self.latest = self._on_screen(handle), time.monotonic()
+        """A message of Windows. A finger sends them as long as it is on the screen, and a pen also from above it."""
+        size = w.UINT(ctypes.sizeof(self.data))
+        if user32.GetRawInputData(handle, 0x10000003, self.data, ctypes.byref(size), 24) > len(self.data):  # RID_INPUT; an error
+            return
+        r = Report.from_buffer(self.data)
+        if r.type == 0:  # RIM_TYPEMOUSE
+            if r.u.mouse.buttons & 0x15:  # the press of the left, the right or the middle button
+                self.x.presses(new=True)
+            return
+        if r.type != 2:  # RIM_TYPEHID
+            return
+        on, self.latest = self._on_screen(r), time.monotonic()
         if on != self.touching:
             self.touching, self.waiting = on, True
             if on:
@@ -378,26 +401,18 @@ class Fingers:
             else:
                 self.left = self.latest
 
-    def _on_screen(self, handle):
-        size, kind = w.UINT(0), 0x10000003  # RID_INPUT
-        user32.GetRawInputData(handle, kind, None, ctypes.byref(size), 24)
-        data = ctypes.create_string_buffer(max(size.value, ctypes.sizeof(Report)))
-        if user32.GetRawInputData(handle, kind, data, ctypes.byref(size), 24) != size.value:
-            return self.touching
-        r, on = Report.from_buffer(data), self.touching
-        if r.type != 2:  # RIM_TYPEHID
-            return on
+    def _on_screen(self, r):
+        on, size, each, count = self.touching, w.UINT(0), r.u.other.size, r.u.other.count
         if r.device not in self.devices:
             user32.GetRawInputDeviceInfoW(r.device, 0x20000005, None, ctypes.byref(size))  # RIDI_PREPARSEDDATA
             facts = ctypes.create_string_buffer(size.value)
             user32.GetRawInputDeviceInfoW(r.device, 0x20000005, facts, ctypes.byref(size))
             self.devices[r.device] = facts
-        for i in range(r.count):
-            start = ctypes.sizeof(Report) + i * r.size
-            found, count = (w.USHORT * 64)(), w.ULONG(64)
-            if hid.HidP_GetUsages(0, 0x0D, 0, found, ctypes.byref(count), self.devices[r.device], data.raw[start:start + r.size],
-                                  r.size) == 0x110000:  # HIDP_STATUS_SUCCESS
-                on = 0x42 in found[:count.value]  # the tip touches the screen
+        for start in range(32, min(32 + each * count, len(self.data)), each or 1):
+            found, n = (w.USHORT * 64)(), w.ULONG(64)
+            if hid.HidP_GetUsages(0, 0x0D, 0, found, ctypes.byref(n), self.devices[r.device], self.data.raw[start:start + each],
+                                  each) == 0x110000:  # HIDP_STATUS_SUCCESS
+                on = 0x42 in found[:n.value]  # the tip touches the screen
         return on
 
     def moved_cursor(self):
@@ -436,7 +451,8 @@ class Keys(QObject):
         self.presses = 0  # of the mouse, at the last look
         self.writing = False
         self.piece = None
-        self.hook = self.timer = self.fingers = None
+        self.hook = self.timer = self.hands = None
+        self.menu = False  # is one of the bar's menus open? A click elsewhere closes it
         self.lifted = set()  # modifiers still under the user's fingers, although the app has let go of them
         self.work = queue.SimpleQueue()
         ready = threading.Event()
@@ -450,7 +466,7 @@ class Keys(QObject):
         message = w.MSG()
         user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 0)  # from now on it can get messages
         self.thread = kernel32.GetCurrentThreadId()
-        self.fingers = Fingers()
+        self.hands = Hands(self.x)
         ready.set()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == 0x312:  # WM_HOTKEY
@@ -459,9 +475,9 @@ class Keys(QObject):
                 self._look()
             elif message.message == 0xFF:  # WM_INPUT
                 try:
-                    self.fingers.report(message.lParam)
+                    self.hands.report(message.lParam)
                 except Exception as e:  # a strange device must not cost the shortcut
-                    print("A finger's report:", repr(e), flush=True)
+                    print("A report of the mouse or a finger:", repr(e), flush=True)
             elif message.message == self.CALL:
                 self.work.get()()
 
@@ -488,21 +504,21 @@ class Keys(QObject):
         self.repeats_after = repeat_delay() + 150
         self.hook = user32.SetWindowsHookExW(13, self._on_key, kernel32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
         self.timer = user32.SetTimer(None, 0, self.LOOK, None)
-        self.fingers.watch()
+        self.hands.watch(True)
 
     def _rest(self):
         if self.hook:
             user32.UnhookWindowsHookEx(self.hook)
             user32.KillTimer(None, self.timer)
             self.hook = self.timer = None
-            self.fingers.watch(False)
+            self.hands.watch(self.menu)
 
     def _look(self):
         if self.down_at is not None and not self.hidden and not is_down(self.keys[0]):
             self._end(kernel32.GetTickCount())
         if self.writing:
             self._clicks()
-            self.count += self.fingers.moved_cursor()
+            self.count += self.hands.moved_cursor()
         elif self.down_at is None:
             self._rest()
 
@@ -584,7 +600,7 @@ class Keys(QObject):
         if not up:
             if not p.seen and self.x.modifiers_down():  # since the app has looked
                 p.broken = True
-            if not p.stopped and p.whole() and (p.broken or self._clicks() or self.fingers.waiting
+            if not p.stopped and p.whole() and (p.broken or self._clicks() or self.hands.waiting
                                                  or user32.GetForegroundWindow() != p.window):
                 p.stopped = True
             p.hide = p.stopped
@@ -656,11 +672,18 @@ class Keys(QObject):
 
     def finger(self):
         """Is there a finger on the screen that may be about to move the cursor?"""
-        return self.fingers.waiting
+        return self.hands.waiting
 
     def on_bar(self):
         """The bar was pressed. If that was by a finger, it doesn't move the cursor."""
-        self.fingers.on_bar_at = time.monotonic()
+        self.hands.on_bar_at = time.monotonic()
+
+    def watch_menu(self, is_open):
+        def change():
+            self.menu = is_open
+            if not self.hook:
+                self.hands.watch(is_open)
+        self._do(change)
 
     def lift_modifiers(self):
         """Lets go of Ctrl, Shift, Alt and Windows for the user, who is holding the shortcut."""

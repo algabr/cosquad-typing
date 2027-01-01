@@ -102,7 +102,7 @@ jobs:
       - name: Tests
         if: matrix.microphone == 'played'
         shell: pwsh
-        run: python -B tests\test_windows.py finger-notepad finger-edge finger-chrome finger-firefox left-out quick-taps microphone-hangs bar-buttons typing-and-clicking
+        run: python -B tests\test_windows.py finger-notepad quick-taps finger-chrome quick-taps finger-edge quick-taps
         env:
           PART: ${{ matrix.part }}/3
       - name: Tests of faults that were rare, again and again

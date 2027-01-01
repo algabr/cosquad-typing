@@ -3104,6 +3104,7 @@ class Panel(QWidget):
         super().leaveEvent(e)
 
     def _watch_menus(self):
+        self.touches.watch_menu(True)
         self.presses = self.x.presses()
         self.menu_timer.start()
 
@@ -3112,6 +3113,7 @@ class Panel(QWidget):
         before, self.presses = self.presses, self.x.presses()
         if not menus:
             self.menu_timer.stop()
+            self.touches.watch_menu(False)
         elif self.presses != before and not isinstance(QApplication.topLevelAt(QCursor.pos()), QMenu):
             for menu in menus:
                 menu.close()

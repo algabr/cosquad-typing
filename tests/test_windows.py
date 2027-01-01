@@ -1229,6 +1229,8 @@ def single(name):
         d = Desk.now
         if d is not None:
             for e in d.events():
+                if e[1] == "keys stuck":
+                    print("    the keyboard hook's thread:", *e[2:])
                 if e[1] == "slow":
                     print("    slow:", *e[2:])
                 if e[1] == "stuck":
