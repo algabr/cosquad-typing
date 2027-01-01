@@ -1,8 +1,21 @@
 # Cosquad Typing
 
+**English** · [العربية](README.ar.md) · [中文](README.zh.md) · [Español](README.es.md)
+
+> **Built on [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), the open-source speech recognition model by Telegram.**
+> Cosquad Typing is an independent project and not an app by Telegram.
+
 Speak, and the text goes where your cursor is: a terminal, a browser or any other app. It knows 73 languages. Each one is
 downloaded once (30 to 40 MB); after that everything runs on this computer, without internet. Recordings are never saved,
 and the microphone is open only while you record or test it.
+
+**On Windows**
+
+![Video: speaking English into Notepad and Arabic into a web page on Windows 11, then the settings](docs/cosquad-typing-windows.gif)
+
+[Get this video with sound](../../raw/main/docs/cosquad-typing-windows.mp4) (60 seconds, 1.7 MB)
+
+**On Linux**
 
 ![Video: speaking English into a terminal and Arabic into an editor, then the settings](docs/cosquad-typing.gif)
 
