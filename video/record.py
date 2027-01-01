@@ -151,6 +151,7 @@ def record():
         d.opened.append(m)
         assert until(lambda: Server.page, 30), "the page doesn't run"
         put(m, *place)
+        activate(m)  # else its icon in the taskbar stays red
         time.sleep(1)
         n, text = d.notepad()
         put(n, *place)
