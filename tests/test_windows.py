@@ -107,9 +107,12 @@ def terminal_app():
     script = os.path.join(d.home, "reader.py")
     with open(script, "w") as f:
         f.write(f"while True:\n line = input('$ ')\n with open({d.typed!r}, 'a', encoding='utf-8') as f: f.write(line + '\\n')")
-    d.start(wt, "--pos", "40,40", "--size", "90,24", PYTHON, "-B", script)
-    w = window(cls="CASCADIA_HOSTING_WINDOW_CLASS", seconds=40)
+    before = windows(cls="CASCADIA_HOSTING_WINDOW_CLASS")
+    d.start(wt, "--window", "new", "--pos", "40,40", "--size", "90,24", PYTHON, "-B", script)
+    w = until(lambda: next((x for x in windows(cls="CASCADIA_HOSTING_WINDOW_CLASS") if x not in before), None), 40)
+    assert w, "Windows Terminal doesn't start"
     time.sleep(3)
+    activate(w)
     try:
         d.click_in(w)
         for clip, hold in (("en.wav", True), ("ar.wav", False), ("en2.wav", False)):
@@ -118,12 +121,12 @@ def terminal_app():
             same("the terminal's line", d.enter(), r["text"] + " ")
         assert r["text"][0].islower(), "terminal style: " + r["text"]
     finally:
-        sp.run(["taskkill", "/f", "/im", "WindowsTerminal.exe"], capture_output=True)
+        user32.PostMessageW(w, 0x10, 0, 0)  # WM_CLOSE: this window only, as one program may have them all
 
 
 PAGE = """<meta charset=utf-8><title>page:</title><style>*{font-size:18px}#a,#b{width:90%;height:170px;border:1px solid}</style>
 <textarea id=a></textarea><div id=b contenteditable></div>
-<script>setInterval(() => fetch("/", {method: "POST", body: JSON.stringify([a.value, b.innerText])}), 200)</script>"""
+<script>setInterval(() => fetch("/", {method: "POST", body: JSON.stringify([a.value, b.innerText, b.innerHTML])}), 200)</script>"""
 BROWSERS = {"edge": [r"Microsoft\Edge\Application\msedge.exe"], "chrome": [r"Google\Chrome\Application\chrome.exe"],
             "firefox": [r"Mozilla Firefox\firefox.exe"]}
 
@@ -134,7 +137,7 @@ def browser(name, style):
                         if os.path.exists(p := os.path.join(os.environ.get(root, "C:\\"), file))), None)
         if not program:
             return f"skipped: {name} isn't installed"
-        page = ["", ""]
+        page = ["", "", ""]
 
         class Server(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -180,7 +183,8 @@ def browser(name, style):
                 fine(r, style != "end")
                 wanted += r["text"] + " "
             until(lambda: page[i].replace("\u00a0", " ").strip() == wanted.strip(), 4)
-            same(["the text box", "the rich text box"][i], page[i].replace("\u00a0", " ").strip(), wanted.strip())
+            got = page[i].replace("\u00a0", " ").strip()
+            same(["the text box", "the rich text box"][i] + (f" {page[2]!r}" if got != wanted.strip() else ""), got, wanted.strip())
         assert wanted[-2] == ".", "outside terminals sentences stay whole"
     return test
 
@@ -211,7 +215,9 @@ def typing_and_clicking():
     x, y, width, height = geometry(w)
     r = d.dictate("en2.wav", during=lambda: click(x + width / 2, y + height / 2), at=5)
     kept = next(e[2] for e in d.events()[::-1] if e[1] == "keep" and e[2])
-    assert text().startswith(kept), "text from before the click was changed"
+    line = text()  # a click under the text can put the cursor into the middle of it
+    assert any(line.startswith(kept[:i]) and line.rstrip().endswith(kept[i:].rstrip()) for i in range(len(kept) + 1)), (
+        "text from before the click was changed", line, kept)
 
 
 def typing_all_the_time():
@@ -564,6 +570,7 @@ def welcome():
     picture("welcome-1")
     tap("tab", "space")
     d.saved("languages=en")
+    time.sleep(0.5)
     x, y, width, height = geometry(w)
     forward = lambda: (click(x + width - 68, y + height - 46), time.sleep(0.5))
     forward()
@@ -830,7 +837,7 @@ def picture(name):
         sp.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = "
                 "[System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; "
                 "[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left, $b.Top, 0, 0, $i.Size); "
-                f"$i.Save('{file}')"], capture_output=True)
+                f"$i.Save('{file}')"], capture_output=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
 
 
 TESTS = {

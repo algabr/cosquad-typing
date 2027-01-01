@@ -3090,7 +3090,7 @@ class Panel(QWidget):
         menus = [menu for menu in (self.menu, self.languages_menu) if menu.isVisible()]
         if not menus:
             self.menu_timer.stop()
-        elif self.x.pointer_down() and self.x.pointer_elsewhere():
+        elif self.x.pointer_down() and not isinstance(QApplication.topLevelAt(QCursor.pos()), QMenu):
             for menu in menus:
                 menu.close()
 
@@ -3229,6 +3229,8 @@ class Panel(QWidget):
     def show_languages(self, widget):
         """The menu of the user's languages, next to the button."""
         menu, choice = self.languages_menu, self._choice()
+        if WINDOWS:
+            without_focus(menu) if widget is self.language else menu.setWindowFlags(Qt.WindowType.Popup)  # for the keyboard
         menu.clear()
         ready = [code for code, _ in self.engine.languages]
         entries = [("auto", "auto")] if len(ready) > 1 else []

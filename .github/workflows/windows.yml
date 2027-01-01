@@ -3,6 +3,7 @@ name: Windows
 on:
   push:
     branches: [windows]
+    paths-ignore: [tests/probe.py, .github/workflows/probe.yml, '**.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -85,6 +86,8 @@ jobs:
           Start-Sleep 3
           Get-Process | Where-Object MainWindowTitle | Format-Table -AutoSize Id, Name, MainWindowTitle
           if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+          Start-Sleep 45  # until nothing opens by itself any more
+          Stop-Process -Force -ErrorAction SilentlyContinue -Name msedge, wsl
       - name: A virtual sound card, whose microphone hears what the computer plays
         if: matrix.microphone == 'real'
         shell: pwsh

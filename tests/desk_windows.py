@@ -261,6 +261,8 @@ def activate(window):
     """Brings a window to the front: as another program, or else by a click on its title."""
     def now(by_hand=False):
         if in_use() != window:
+            if kind(in_use()) == "Windows.UI.Core.CoreWindow":  # the Start menu opens by itself after the first login
+                tap("escape")
             tap("nothing")  # only the program that got the last key may do it
             user32.BringWindowToTop(window)
             user32.SetForegroundWindow(window)
@@ -537,6 +539,8 @@ class Desk:
                 left.append(process.value)
         for pid in left:
             sp.run(["taskkill", "/f", "/t", "/pid", str(pid)], capture_output=True)
+        if os.environ.get("CI") and self.opened:  # the newer Notepad brings the last texts back; on GitHub's computers nobody needs them
+            shutil.rmtree(os.path.expandvars(r"%LOCALAPPDATA%\Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\TabState"), ignore_errors=True)
         for name in KEYS.values():  # nothing may stay pressed for the next test
             if user32.GetAsyncKeyState(name) & 0x8000:
                 send(key(next(k for k, v in KEYS.items() if v == name), True))
