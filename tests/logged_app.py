@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 import wave
 
@@ -140,6 +141,33 @@ class Front(v.QTimer):
             log("front", window, self.x.window_classes(window))
 
 
+class Beats(v.QTimer):
+    """Logs when the app doesn't answer for a while, and what it is doing then."""
+
+    def __init__(self, panel):
+        super().__init__(panel, interval=30)
+        self.at, self.app = time.monotonic(), threading.get_ident()
+        self.timeout.connect(self._beat)
+        self.start()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _beat(self):
+        self.at = time.monotonic()
+
+    def _watch(self):
+        while True:
+            time.sleep(0.05)
+            at = self.at
+            if time.monotonic() - at > 0.5:
+                frame, places = sys._current_frames().get(self.app), []
+                while frame and len(places) < 6:
+                    places.append(f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno} {frame.f_code.co_name}")
+                    frame = frame.f_back
+                while self.at == at:
+                    time.sleep(0.02)
+                log("stuck", round(self.at - at, 2), " < ".join(places))
+
+
 if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
     keep_back = v.windows.Keys._keep_back
 
@@ -157,6 +185,7 @@ if v.WINDOWS:
     def watched(self, *args, **more):
         begin(self, *args, **more)
         self.front = Front(self)
+        self.beats = Beats(self)
 
     v.Panel.__init__ = watched
 if os.environ.get("TEST_SOUND"):

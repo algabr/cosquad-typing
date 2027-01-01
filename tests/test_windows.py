@@ -613,9 +613,9 @@ def small_shape():
     time.sleep(0.5)
     same("recordings after dragging the logo", [e for e in d.events() if e[1] == "start"][1:], [])
     point(200, 200)
-    moved = until(lambda: (g := geometry(d.bar))[2] == size and g, 5)
-    near = lambda g, x, y: g and max(abs(g[0] - x), abs(g[1] - y)) <= 2
-    assert near(moved, small[0] + 300, small[1] - 300), f"dragged: {geometry(d.bar)}, before {small}; the pointer was on {over}, the bar is {d.bar}"
+    near = lambda x, y: until(lambda: (g := geometry(d.bar))[2] == size and max(abs(g[0] - x), abs(g[1] - y)) <= 2 and g, 5)
+    moved = near(small[0] + 300, small[1] - 300)
+    assert moved, f"dragged: {geometry(d.bar)}, before {small}; the pointer was on {over}, the bar is {d.bar}"
     # So quickly that the button is up again before the app has seen much of it.
     x, y = moved[0] + size // 2, moved[1] + size // 2
     point(x, y)
@@ -627,8 +627,8 @@ def small_shape():
     button(4)
     time.sleep(0.5)
     point(200, 200)
-    back = until(lambda: (g := geometry(d.bar))[2] == size and g, 5)
-    assert near(back, moved[0] - 200, moved[1] + 100), f"dragged quickly: {geometry(d.bar)}, before {moved}"
+    back = near(moved[0] - 200, moved[1] + 100)
+    assert back, f"dragged quickly: {geometry(d.bar)}, before {moved}"
     # So slowly that the pointer never leaves the logo.
     x, y = back[0] + size // 2, back[1] + size // 2
     point(x, y)
@@ -641,8 +641,8 @@ def small_shape():
     button(4)
     time.sleep(0.5)
     point(200, 200)
-    moved = until(lambda: (g := geometry(d.bar))[2] == size and g, 5)
-    assert near(moved, back[0] + 60, back[1] - 60), f"dragged slowly: {geometry(d.bar)}, before {back}"
+    moved = near(back[0] + 60, back[1] - 60)
+    assert moved, f"dragged slowly: {geometry(d.bar)}, before {back}"
     same("recordings after all that dragging", [e for e in d.events() if e[1] == "start"][1:], [])
     d.stop_app()
     d.start_app()
@@ -989,6 +989,9 @@ def single(name):
     finally:
         d = Desk.now
         if d is not None:
+            for e in d.events():
+                if e[1] == "stuck":
+                    print(f"    the app didn't answer for {e[2]} s, {e[0] - d.events()[0][0]:.1f} s after its start: {e[3]}")
             if failed:
                 events = d.events()[-25:]
                 for e in events:
