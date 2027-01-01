@@ -596,7 +596,7 @@ def welcome():
     tap("tab", "space")
     d.saved("languages=en")
     time.sleep(0.5)
-    put(w, 20, 20, *geometry(w)[2:])  # not under Windows' own messages in the corner, which take clicks
+    put(w, 10, 10, 600, 580)  # not under Windows' own messages in the corner, which take clicks even while they can't be seen
     x, y, width, height = geometry(w)
 
     def forward(step):

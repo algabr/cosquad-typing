@@ -108,7 +108,8 @@ your keys and windows, so a few things are different:
 ### Windows
 
 Download the file that ends in `_windows.exe` from the [newest release](../../releases/latest) and open it. It installs the app for
-you alone and asks for no administrator password. It is for Windows 10 and 11, 64-bit.
+you alone and asks for no administrator password. It is for Windows 10 and 11, 64-bit. On computers with an ARM processor it works
+too, but the text comes a few seconds later.
 
 Windows may show a blue window, **"Windows protected your PC"**, because the app isn't signed yet. Click **More info**, then **Run
 anyway**. To be sure that you have the right file, compare its SHA-256 with the one on the release page:

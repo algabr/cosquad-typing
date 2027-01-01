@@ -3,7 +3,7 @@ name: Windows
 on:
   push:
     branches: [windows]
-    paths-ignore: [tests/probe.py, .github/workflows/probe.yml, '**.md']
+    paths-ignore: ['**.md']
   workflow_dispatch:
 permissions:
   contents: read
