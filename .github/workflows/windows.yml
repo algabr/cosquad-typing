@@ -37,22 +37,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        on: [windows-2022, windows-2025, windows-11-arm]
+        part: [0, 1, 2, 3]
+        microphone: [played]
         include:
-          - {on: windows-2022, part: 0, microphone: old}
-          - {on: windows-2022, part: 1, microphone: old}
-          - {on: windows-2022, part: 2, microphone: old}
-          - {on: windows-2022, part: 0, microphone: new}
-          - {on: windows-2022, part: 1, microphone: new}
-          - {on: windows-2022, part: 2, microphone: new}
-          - {on: windows-2025, part: 0, microphone: old}
-          - {on: windows-2025, part: 1, microphone: old}
-          - {on: windows-2025, part: 2, microphone: old}
-          - {on: windows-2025, part: 0, microphone: new}
-          - {on: windows-2025, part: 1, microphone: new}
-          - {on: windows-2025, part: 2, microphone: new}
-          - {on: windows-11-arm, part: 0, microphone: old}
-          - {on: windows-11-arm, part: 0, microphone: new}
-    name: ${{ matrix.on }} ${{ matrix.microphone }} ${{ matrix.part }}
+          - {on: windows-2025, part: 0, microphone: real}
+          - {on: windows-2022, part: 1, microphone: again}
+          - {on: windows-2022, part: 2, microphone: again}
+          - {on: windows-2025, part: 1, microphone: again}
+          - {on: windows-2025, part: 2, microphone: again}
+          - {on: windows-11-arm, part: 1, microphone: again}
+          - {on: windows-11-arm, part: 2, microphone: again}
+          - {on: windows-2022, part: 0, microphone: large}
+          - {on: windows-2025, part: 0, microphone: large}
+    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
     env:
@@ -111,16 +109,30 @@ jobs:
           git fetch -q --depth 1 https://github.com/LABSN/sound-ci-helpers 55846af113d30a2e6aa99be178b41a59ea92c759
           git checkout -q FETCH_HEAD
           .\windows\setup_sound.ps1
-      - name: Measure
+      - name: Tests
+        if: matrix.microphone == 'played'
+        shell: pwsh
+        run: python -B tests\test_windows.py
+        env:
+          PART: ${{ matrix.part }}/4
+      - name: Tests of faults that were rare, again and again
+        if: matrix.microphone == 'again'
         shell: pwsh
         run: |
-          if ("${{ matrix.microphone }}" -eq "old") {
-            git fetch -q --depth 1 origin a740e2574fd6531bb4ea0af12b825449581ca035
-            git checkout -q FETCH_HEAD -- app/cosquad_typing.py
-            Copy-Item -Force app\cosquad_typing.py C:\test\app\app\cosquad_typing.py
-          }
-          Select-String -Path C:\test\app\app\cosquad_typing.py -Pattern "Nirmala" | Measure-Object | ForEach-Object { "fonts named: $($_.Count)" }
-          python -B tests\test_windows.py app-language languages welcome
+          $first = @{"1" = "app-language"; "2" = "languages"}["${{ matrix.part }}"]  # slow only on a computer that hasn't shown these letters yet
+          python -B tests\test_windows.py (@($first) + @("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome") * 2)
+      - name: Tests with everything shown at 150 %, as on many laptops
+        if: matrix.microphone == 'large'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -B tests\test_windows.py --scale 150
+          if ($LASTEXITCODE) { exit 1 }
+          python -B tests\test_windows.py bar-buttons small-shape settings welcome languages my-words notepad-fast changing-windows typing-and-clicking pictures
+      - name: Tests with the microphone
+        if: matrix.microphone == 'real'
+        shell: pwsh
+        run: python -B tests\test_windows.py notepad-careful notepad-fast notepad-end microphone console-fast
       - uses: actions/upload-artifact@v7
         if: always()
         with:

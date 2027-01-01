@@ -465,6 +465,10 @@ class Desk:
 
     def start_app(self, *args, wait=True):
         n = len(self.events())
+        if kind(in_use()) == "Windows.UI.Core.CoreWindow":  # a new Windows 11 opens its Start menu, which lies over the bar
+            tap("escape")
+            assert until(lambda: kind(in_use()) != "Windows.UI.Core.CoreWindow", 5), f"the Start menu stays open: {title(in_use())!r}"
+            time.sleep(0.5)
         with open(os.path.join(self.home, "app.log"), "a") as log:
             self.app = self.start(PYTHON, "-B", os.path.join(HERE, "logged_app.py"), os.path.join(APP, "app"), *args, stdout=log, stderr=log,
                                   stdin=sp.DEVNULL, creationflags=0x08000000)  # CREATE_NO_WINDOW
