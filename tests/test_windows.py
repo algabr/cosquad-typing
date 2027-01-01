@@ -389,6 +389,8 @@ def stop_while_deleting():
     for _ in range(5):
         tap("ctrl+a", "backspace")
         type_text("keep me ")
+        # The newer Notepad takes letters that it hasn't shown yet for commands, once Ctrl is down.
+        assert until(lambda: text() == "keep me ", 5), f"before the recording: {text()!r}"
         n = len(d.events())
         tap(SHORTCUT)
         d.started(n)
@@ -433,6 +435,7 @@ def control_meanwhile():
     d = Desk("fast", "language=en\n")
     _, text = d.notepad()
     type_text("keep me ")
+    assert until(lambda: text() == "keep me ", 5), f"before the recording: {text()!r}"
 
     def press():
         end = time.monotonic() + 4.5
