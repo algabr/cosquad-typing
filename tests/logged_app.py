@@ -1,5 +1,6 @@
 """Runs the app and writes what it does to ~/events. Arguments: the folder of cosquad_typing.py, then the app's own."""
 import collections
+import faulthandler
 import gc
 import json
 import os
@@ -167,12 +168,16 @@ class Beats(v.QTimer):
     def __init__(self, panel):
         super().__init__(panel, interval=30)
         self.at, self.app = time.monotonic(), threading.get_ident()
+        self.armed, self.stacks = 0, open(os.environ["EVENTS"] + ".stacks", "w")
         self.timeout.connect(self._beat)
         self.start()
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _beat(self):
         self.at = time.monotonic()
+        if self.at - self.armed > 0.5:  # this one also works while nothing in Python can run, and if the app never comes back
+            self.armed = self.at
+            faulthandler.dump_traceback_later(2, file=self.stacks)
 
     def _watch(self):
         while True:

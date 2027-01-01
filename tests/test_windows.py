@@ -998,6 +998,11 @@ def single(name):
                 events = d.events()[-25:]
                 for e in events:
                     print(f"      {e[0] - events[0][0]:6.2f}", *(repr(v)[:110] for v in e[1:]))
+            if os.path.exists(d.events_file + ".stacks"):
+                with open(d.events_file + ".stacks", encoding="utf-8", errors="replace") as f:
+                    for line in f.read().split("\n")[:60]:
+                        if line.strip():
+                            print("    standing still:", line)
             for file in ("app.log", os.path.join("Cosquad Typing", "log.txt")):
                 if os.path.exists(os.path.join(d.home, file)):
                     with open(os.path.join(d.home, file), encoding="utf-8", errors="replace") as f:

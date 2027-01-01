@@ -110,7 +110,7 @@ jobs:
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
-        run: python -B tests\test_windows.py (@("small-shape") * 2)
+        run: python -B tests\test_windows.py (@("small-shape") * 7)
       - name: Tests with everything shown at 150 %, as on many laptops
         if: matrix.microphone == 'large'
         shell: pwsh
@@ -118,7 +118,7 @@ jobs:
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           python -B tests\test_windows.py --scale 150
           if ($LASTEXITCODE) { exit 1 }
-          python -B tests\test_windows.py (@("small-shape") * 2)
+          python -B tests\test_windows.py (@("small-shape") * 7)
       - name: Tests with the microphone
         if: matrix.microphone == 'real'
         shell: pwsh
