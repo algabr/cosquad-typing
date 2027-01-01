@@ -2572,6 +2572,13 @@ class SettingsWindow(QDialog):
             page.refresh()
 
 
+class Pages(QStackedWidget):
+    """Pages that may be lower than what they would like, as the long ones scroll. Else Windows makes the window higher than the screen."""
+
+    def hasHeightForWidth(self):
+        return False
+
+
 class Welcome(QDialog):
     """What a new user sees first: choose a language, test the microphone, say a sentence."""
 
@@ -2595,7 +2602,7 @@ class Welcome(QDialog):
             self.steps.append(step)
             top.addWidget(step)
         column.addLayout(top)
-        self.stack = QStackedWidget()
+        self.stack = Pages()
         column.addWidget(self.stack, 1)
         for page in (self._language_page(), self._microphone_page(), self._sentence_page()):
             self.stack.addWidget(page)

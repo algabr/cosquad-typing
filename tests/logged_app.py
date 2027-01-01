@@ -92,6 +92,30 @@ class PlayedFiles(v.Recorder):
         return ""
 
 
+class Front(v.QTimer):
+    """Logs which window is in use, on Windows."""
+
+    def __init__(self, panel):
+        super().__init__(panel, interval=20)
+        self.last, self.x = None, panel.x
+        self.timeout.connect(self._look)
+        self.start()
+
+    def _look(self):
+        window = self.x.active_window()
+        if window != self.last:
+            self.last = window
+            log("front", window, self.x.window_classes(window))
+
+
+if v.WINDOWS:
+    begin = v.Panel.__init__
+
+    def watched(self, *args, **more):
+        begin(self, *args, **more)
+        self.front = Front(self)
+
+    v.Panel.__init__ = watched
 if os.environ.get("TEST_SOUND"):
     v.Recorder = PlayedFiles
 if hasattr(signal, "SIGUSR1"):

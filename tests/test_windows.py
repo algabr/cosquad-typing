@@ -19,7 +19,7 @@ import winreg
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from desk_windows import (APP, HERE, MODELS, PYTHON, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, down,  # noqa: E402
-                          geometry, in_use, point, start_with_fewer_rights, tap, title, type_text, until, up, user32,
+                          geometry, in_use, kind, point, start_with_fewer_rights, tap, title, type_text, until, up, user32,
                           window, windows)
 
 EN = "changes color depending on how"
@@ -601,7 +601,7 @@ def welcome():
     def forward(step):
         n = len(d.events())
         click(x + width - 68, y + height - 46)
-        assert d.wait("step", n, 3), f"no step {step}; in use is {title(in_use())!r}, the window {geometry(w)}"
+        assert d.wait("step", n, 3), f"no step {step}; in use is {in_use()} {title(in_use())!r} {kind(in_use())}, the welcome is {w}, {geometry(w)}"
 
     forward(2)
     time.sleep(1.5)

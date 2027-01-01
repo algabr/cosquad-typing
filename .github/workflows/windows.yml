@@ -41,7 +41,9 @@ jobs:
         microphone: [played]
         include:
           - {on: windows-2025, part: 0, microphone: real}
-    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.part }}
+          - {on: windows-2022, part: 0, microphone: again}
+          - {on: windows-2025, part: 0, microphone: again}
+    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && 'again' || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
     env:
@@ -90,6 +92,7 @@ jobs:
           New-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe" | New-ItemProperty -Name Debugger -Value C:\Windows\System32\systray.exe | Out-Null
           New-Item -Force HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications | New-ItemProperty -Force -Name ToastEnabled -Value 0 -PropertyType DWord | Out-Null
           Stop-Process -Force -ErrorAction SilentlyContinue -Name msedge, wsl
+          exit 0  # also if none of them was running
       - name: A virtual sound card, whose microphone hears what the computer plays
         if: matrix.microphone == 'real'
         shell: pwsh
@@ -99,11 +102,15 @@ jobs:
           git checkout -q FETCH_HEAD
           .\windows\setup_sound.ps1
       - name: Tests
-        if: matrix.microphone != 'real'
+        if: matrix.microphone == 'played'
         shell: pwsh
         run: python -B tests\test_windows.py
         env:
           PART: ${{ matrix.part }}/4
+      - name: Tests of faults that were rare, again and again
+        if: matrix.microphone == 'again'
+        shell: pwsh
+        run: python -B tests\test_windows.py (@("chrome-fast", "edge-fast", "stop-while-deleting", "control-meanwhile", "typing-and-clicking") * 5)
       - name: Tests with the microphone
         if: matrix.microphone == 'real'
         shell: pwsh
