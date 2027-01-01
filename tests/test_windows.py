@@ -341,6 +341,7 @@ def bar_buttons():
     tap("ctrl+a", "backspace")
     n = len(d.events())
     d.button("logo")
+    d.started(n)
     d.play("ar.wav").wait()
     d.button("logo")
     written = d.wait("written", n)
@@ -390,15 +391,41 @@ def stop_while_deleting():
         type_text("keep me ")
         n = len(d.events())
         tap(SHORTCUT)
+        d.started(n)
         d.play("en.wav")
         # Stop at the very moment when the app is deleting its own words.
         hit = until(lambda: next((e for e in d.events()[n:] if e[1] == "change" and e[2] > 3 and time.time() - e[0] < 0.1), None), 5)
         tap(SHORTCUT)
         hits += bool(hit)
         r = d.wait("written", n)
+        assert r, f"nothing was written; the last events: {d.events()[n:][-6:]}"
         time.sleep(0.5)
         same("the text", text(), "keep me " + r[3] + " " * bool(r[3]))
     return f"{hits} of 5 hit a deletion"
+
+
+def lost_release(shortcut, conf):
+    """Windows leaves out the app's hook when it is late. If that happens when the shortcut is let go, the next press still counts."""
+    def test():
+        os.environ["LOSE_RELEASES"] = "1"
+        d = Desk("fast", "language=en\n" + conf)
+        _, text = d.notepad()
+        for i in range(4):
+            n = len(d.events())
+            tap(shortcut)
+            d.started(n)
+            playing = d.play("en.wav")
+            assert d.wait("change", n, 8), "nothing is written"
+            playing.wait()
+            tap(shortcut)
+            r = d.wait("written", n, 15)
+            assert r and r[2] == "" and EN in r[3], f"recording {i + 1}: {r}; the last events: {d.events()[-4:]}"
+            until(lambda: text() == (r[3] + " ") * (i + 1), 3)
+            time.sleep(0.8)
+        lost = [e for e in d.events() if e[1] == "lost"]
+        assert lost, "no release was lost, so this has tested nothing"
+        return f"{len(lost)} releases lost"
+    return test
 
 
 def control_meanwhile():
@@ -491,7 +518,9 @@ def settings():
     time.sleep(0.4)
     same("recordings by the old shortcut", [e for e in d.events()[n:] if e[1] == "start"], [])
     tap("ctrl+a", "backspace")
+    n = len(d.events())
     keys = Holding("f9")
+    d.started(n)
     playing = d.play("en.wav")
     time.sleep(1)
     assert windows(name="Cosquad Typing", process=d.app.pid), "the bar isn't shown while recording"
@@ -792,7 +821,9 @@ def slow_tap():
 def engine_crash():
     d = Desk("fast")
     _, text = d.notepad()
+    n = len(d.events())
     tap(SHORTCUT)
+    d.started(n)
     d.play("en.wav")
     assert d.wait("change", seconds=8), "nothing is written"
     sp.run(["taskkill", "/f", "/im", "voice-engine.exe"], capture_output=True)
@@ -905,7 +936,8 @@ TESTS = {
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
     "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
-    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "shortcut-taken": shortcut_taken,
+    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks,
+    "lost-release": lost_release(SHORTCUT, ""), "lost-release-f9": lost_release("f9", "shortcut=F9\n"), "shortcut-taken": shortcut_taken,
     "slow-tap": slow_tap, "engine-crash": engine_crash, "busy-computer": busy_computer, "pictures": pictures,
 }
 

@@ -306,6 +306,7 @@ class Keys(QObject):
         self.active = False  # is the shortcut on?
         self.down_at = None  # when it was pressed, in ms
         self.hidden = False  # was that kept from Windows?
+        self.last_at = 0  # when it came last, as it repeats while it is held
         self.count = 0  # keys and clicks of the user
         self.writing = False
         self.piece = None
@@ -370,7 +371,8 @@ class Keys(QObject):
             self._rest()
 
     def _begin(self, at, hidden):
-        self.down_at, self.hidden = at, hidden
+        self.down_at = self.last_at = at
+        self.hidden = hidden
         self._watch()
         self.pressed.emit()
 
@@ -402,10 +404,15 @@ class Keys(QObject):
             self.lifted.discard(k.vk)
             if not up and self.piece is not None:
                 self.piece.broken = True  # with Ctrl, its next keys would be commands; the rest is sent again later
+            if not up and self.down_at is not None and self.hidden:
+                self._end(self.last_at)  # the shortcut is pressed anew, so it was let go: Windows leaves the hook out when it is late
             return False
         if self.keys and k.vk == self.keys[0] and self.active:
+            if self.down_at is not None and not up and self.hidden and (k.time - self.last_at) & 0xFFFFFFFF > 1200:
+                self._end(self.last_at)  # no keyboard waits that long before it repeats: this is a new press
             if self.down_at is not None:
                 if not up:
+                    self.last_at = k.time
                     return True  # it repeats while it is held
                 hidden = self.hidden
                 self._end(k.time)

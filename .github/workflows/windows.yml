@@ -44,9 +44,11 @@ jobs:
           - {on: windows-2022, part: 0, microphone: again}
           - {on: windows-2025, part: 0, microphone: again}
           - {on: windows-11-arm, part: 0, microphone: again}
+          - {on: windows-11-arm, part: 1, microphone: again}
+          - {on: windows-11-arm, part: 2, microphone: again}
           - {on: windows-2022, part: 0, microphone: large}
           - {on: windows-2025, part: 0, microphone: large}
-    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone != 'played' && matrix.microphone || matrix.part }}
+    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone != 'played' && format('{0}{1}', matrix.microphone, matrix.part && format(' {0}', matrix.part) || '') || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
     env:
@@ -114,7 +116,7 @@ jobs:
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
-        run: python -B tests\test_windows.py (@("chrome-fast", "edge-fast", "stop-while-deleting", "control-meanwhile", "welcome") * 5)
+        run: python -B tests\test_windows.py (@("stop-while-deleting", "chrome-fast", "lost-release", "stop-while-deleting", "control-meanwhile", "welcome") * 5)
       - name: Tests with everything shown at 150 %, as on many laptops
         if: matrix.microphone == 'large'
         shell: pwsh

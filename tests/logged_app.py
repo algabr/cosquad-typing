@@ -73,10 +73,19 @@ def break_connection(*_):
 class PlayedFiles(v.Recorder):
     """A microphone that hears the files named in the file TEST_SOUND, on Windows."""
 
+    def start(self):
+        for _ in range(50):
+            try:
+                os.remove(os.environ["TEST_SOUND"])  # from before. Later than now it could be the new one
+            except FileNotFoundError:
+                break
+            except PermissionError:  # Windows still looks at it
+                time.sleep(0.02)
+        log("listens")
+        super().start()
+
     def _record(self):
         place, sound, began, sent = os.environ["TEST_SOUND"], b"", time.monotonic(), 0
-        if os.path.exists(place):
-            os.remove(place)  # from before
         while self.end_at is None or time.monotonic() < self.end_at:
             if os.path.exists(place):
                 try:
@@ -113,6 +122,17 @@ class Front(v.QTimer):
             log("front", window, self.x.window_classes(window))
 
 
+if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
+    keep_back = v.windows.Keys._keep_back
+
+    def lose(self, k, up):
+        """As if Windows had left out the hook when the shortcut is let go."""
+        if up and self.keys and k.vk == self.keys[0] and self.down_at is not None and self.hidden:
+            log("lost")
+            return False
+        return keep_back(self, k, up)
+
+    v.windows.Keys._keep_back = lose
 if v.WINDOWS:
     begin = v.Panel.__init__
 

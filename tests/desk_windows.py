@@ -517,6 +517,11 @@ class Desk:
         """One of these gets into the settings file."""
         assert until(lambda: any(x in self.conf() for x in wanted), 5), (wanted, self.conf())
 
+    def started(self, after):
+        """Waits until the app records: a sound that is played earlier gets lost."""
+        assert self.wait("start" if REAL_MICROPHONE else "listens", after, 5), f"it doesn't record; the last events: {self.events()[-3:]}"
+        time.sleep(0.3 if REAL_MICROPHONE else 0)
+
     def play(self, *clips):
         """Speaks the clips, one after the other."""
         clips = [c if os.path.isabs(c) else os.path.join(CLIPS, c) for c in clips]
@@ -541,7 +546,7 @@ class Desk:
             keys = Holding(SHORTCUT)
         else:
             tap(SHORTCUT)
-        assert self.wait("start", n, 5), "the shortcut doesn't record"
+        self.started(n)
         time.sleep(0.3)
         playing = self.play(*clips)
         if during:
