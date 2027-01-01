@@ -128,7 +128,9 @@ def terminal_app():
 
 PAGE = """<meta charset=utf-8><title>page:</title><style>*{font-size:18px}#a,#b{width:90%;height:170px;border:1px solid}</style>
 <textarea id=a></textarea><div id=b contenteditable></div>
-<script>setInterval(() => fetch("/", {method: "POST", body: JSON.stringify([a.value, b.innerText, b.innerHTML])}), 200)</script>"""
+<script>let clicks = 0, keys = 0; addEventListener("mousedown", () => clicks++, true); addEventListener("keydown", () => keys++, true);
+setInterval(() => fetch("/", {method: "POST", body: JSON.stringify(
+  [a.value, b.innerText, b.innerHTML, document.hasFocus() ? document.activeElement.id : "-", clicks, keys])}), 200)</script>"""
 BROWSERS = {"edge": [r"Microsoft\Edge\Application\msedge.exe"], "chrome": [r"Google\Chrome\Application\chrome.exe"],
             "firefox": [r"Mozilla Firefox\firefox.exe"]}
 
@@ -139,7 +141,7 @@ def browser(name, style):
                         if os.path.exists(p := os.path.join(os.environ.get(root, "C:\\"), file))), None)
         if not program:
             return f"skipped: {name} isn't installed"
-        page = ["", "", ""]
+        page = ["", "", "", "", 0, 0]  # the two texts, the second as HTML, where the cursor is, how many clicks and keys came
 
         class Server(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -176,8 +178,14 @@ def browser(name, style):
         activate(w)
         time.sleep(1)
         x, y, _, height = geometry(w)
+        lost = []
         for i, (place, clips) in enumerate(((0.32, ["en.wav"]), (0.58, ["ar.wav", "en.wav"]))):
-            click(x + 200, y + height * place)
+            for _ in range(4):  # a slow computer shows the page before it takes clicks; a person sees that there is no cursor yet
+                click(x + 200, y + height * place)
+                if until(lambda: page[3] == "ab"[i], 3):
+                    break
+                lost.append(f"no cursor in box {i + 1} after a click, the page has {page[3:]}")
+            assert page[3] == "ab"[i], lost
             time.sleep(0.5)
             wanted = ""
             for clip in clips:
@@ -186,8 +194,9 @@ def browser(name, style):
                 wanted += r["text"] + " "
             until(lambda: page[i].replace("\u00a0", " ").strip() == wanted.strip(), 4)
             got = page[i].replace("\u00a0", " ").strip()
-            same(["the text box", "the rich text box"][i] + (f" {page[2]!r}" if got != wanted.strip() else ""), got, wanted.strip())
+            same(["the text box", "the rich text box"][i] + (f" {page[2:]!r}" if got != wanted.strip() else ""), got, wanted.strip())
         assert wanted[-2] == ".", "outside terminals sentences stay whole"
+        return "; ".join(lost)
     return test
 
 
@@ -616,7 +625,8 @@ def welcome():
     time.sleep(0.3)
     same("the box", clipboard(), r["text"] + " ")
     click(x + width - 68, y + height - 46)  # done
-    assert until(lambda: not windows(name="Welcome"), 3) and "welcomed=true" in d.conf(), d.conf()
+    assert until(lambda: not windows(name="Welcome"), 3), "the welcome stays"
+    d.saved("welcomed=true")
     d.stop_app()
     d.start_app()
     assert not windows(name="Welcome"), "the welcome comes again"

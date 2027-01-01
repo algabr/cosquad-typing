@@ -43,6 +43,7 @@ jobs:
           - {on: windows-2025, part: 0, microphone: real}
           - {on: windows-2022, part: 0, microphone: again}
           - {on: windows-2025, part: 0, microphone: again}
+          - {on: windows-11-arm, part: 0, microphone: again}
           - {on: windows-2022, part: 0, microphone: large}
           - {on: windows-2025, part: 0, microphone: large}
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone != 'played' && matrix.microphone || matrix.part }}
