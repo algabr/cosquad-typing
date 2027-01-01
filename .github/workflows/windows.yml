@@ -118,7 +118,7 @@ jobs:
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
-        run: python -B tests\test_windows.py (@("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "welcome") * 2)
+        run: python -B tests\test_windows.py (@("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome") * 2)
       - name: Tests with everything shown at 150 %, as on many laptops
         if: matrix.microphone == 'large'
         shell: pwsh

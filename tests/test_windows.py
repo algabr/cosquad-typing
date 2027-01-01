@@ -114,6 +114,15 @@ def powershell():
         line = lambda: (read(history).splitlines() or [""])[-1].rstrip()
         until(lambda: line() == "# " + r["text"], 5)
         same("the prompt's line", line(), "# " + r["text"])
+    wrote = []  # why the app leaves its key without a meaning out here
+    for i, keys in enumerate(("ctrl+shift+nothing", "alt+shift+nothing")):
+        send_sign()
+        tap(keys)
+        type_text(f"end{i}")
+        tap("return")
+        until(lambda: line().endswith(f"end{i}"), 5)
+        wrote.append(f"{keys} writes {line()!r}")
+    return "; ".join(wrote)
 
 
 def send_sign():
@@ -625,8 +634,8 @@ def my_words():
         tap(keys)
         time.sleep(0.2)
     type_text("Cabbage juice")
-    tap("return")
-    d.saved("Cabbage juice")
+    tap("return")  # goes on to the second box
+    time.sleep(0.3)
     type_text("nginx")
     tap("return")
     d.saved('[\\"Cabbage juice\\", \\"nginx\\"]')

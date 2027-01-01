@@ -153,6 +153,7 @@ def ask(window, message, a=0, b=0):
 
 NO_TEXT = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",  # the taskbar
            "Progman", "WorkerW")  # the desktop
+CONSOLES = ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "VirtualConsoleClass", "org.wezfurlong.wezterm")
 
 
 class System:
@@ -162,6 +163,11 @@ class System:
         window, name = user32.GetForegroundWindow() or 0, ctypes.create_unicode_buffer(64)
         user32.GetClassNameW(window, name, 64)
         return 0 if name.value in NO_TEXT else window
+
+    def in_console(self):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(user32.GetForegroundWindow(), name, 64)
+        return name.value in CONSOLES
 
     def window_classes(self, window):
         """The names of its program and of its kind."""
@@ -388,7 +394,8 @@ class Keys(QObject):
 
     def _begin(self, at, hidden):
         # The window sees only the modifiers: Ctrl+Shift alone would turn the text's direction or change the keyboard, Alt open a menu.
-        if self.keys[1]:
+        # PowerShell would write Ctrl and that key as "@", but a console has no direction to turn and no menu for Ctrl+Alt.
+        if self.keys[1] and not (self.keys[1] & CONTROL and self.x.in_console()):
             press([(UNUSED, 0, False), (UNUSED, 0, True)], ALONE)
         self.down_at = self.last_at = at
         self.hidden = hidden
@@ -530,7 +537,8 @@ class Keys(QObject):
         """Lets go of Ctrl, Shift, Alt and Windows for the user, who is holding the shortcut."""
         down = [vk for vk in MODIFIERS if is_down(vk)]
         # Alt or Windows alone would open a menu when they are let go. Another key before that prevents it.
-        first = [(UNUSED, 0, False), (UNUSED, 0, True)] if any(vk in ALTS + SUPERS for vk in down) else []
+        alone = any(vk in ALTS + SUPERS for vk in down) and not (any(vk in CONTROLS for vk in down) and self.x.in_console())
+        first = [(UNUSED, 0, False), (UNUSED, 0, True)] if alone else []
         if down:
             self.lifted.update(down)
             press([*first, *((vk, 0, True) for vk in down)], ALONE)
