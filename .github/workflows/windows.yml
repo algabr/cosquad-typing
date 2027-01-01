@@ -69,6 +69,7 @@ jobs:
       - name: A tidy, dark desktop
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Continue"  # Windows 11 doesn't allow all of it
           $c = "HKCU:\Software\Microsoft\Windows\CurrentVersion"
           Set-ItemProperty $c\Themes\Personalize AppsUseLightTheme 0 -Type DWord
           Set-ItemProperty $c\Themes\Personalize SystemUsesLightTheme 0 -Type DWord

@@ -22,7 +22,7 @@ textarea:focus{border-color:#4c8dff}button{margin-top:14px;padding:9px 26px;bord
 </style><h1>New message</h1><textarea id="t" dir="auto" spellcheck="false"></textarea><br><button>Send</button>
 <script>const tell=()=>fetch('/',{method:'POST',body:JSON.stringify([document.activeElement.id,t.value])});
 t.onfocus=t.onblur=t.oninput=tell;tell()</script></html>"""
-times = {}
+times, path = {}, []
 
 
 def screen():
@@ -44,6 +44,23 @@ def screen():
     time.sleep(2)
     if size[0] > 1280:
         k.set_scale(150 if size[0] == 1920 else 125)
+
+
+def show_pointer():
+    """Without a mouse Windows shows no pointer, but it does if the keyboard can move it."""
+    keys = (ctypes.c_uint32 * 7)(28, 1 | 2, 40, 3000, 0, 0, 0)  # MOUSEKEYS: on, available
+    print("mouse keys:", user32.SystemParametersInfoW(0x37, 28, keys, 0), flush=True)
+
+
+def follow():
+    """Writes down where the pointer is, in case the recording doesn't show it."""
+    at, last = w.POINT(), None
+    while "end" not in times:
+        user32.GetCursorPos(ctypes.byref(at))
+        if (at.x, at.y) != last:
+            last = at.x, at.y
+            path.append((round(time.time() - t0, 3), *last))
+        time.sleep(0.01)
 
 
 def mark(name):
@@ -137,9 +154,10 @@ def record():
         time.sleep(1)
         n, text = d.notepad()
         put(n, *place)
-        for _ in range(9):
+        for _ in range(4 if kind(k.focus()) == "Edit" else 9):  # the older Notepad already has a large font
             tap("ctrl+plus")
         d.start_app()
+        show_pointer()
         glide(1236, 640)
         activate(n)
         time.sleep(1)
@@ -153,6 +171,7 @@ def record():
         assert until(lambda: os.path.exists(take) and os.path.getsize(take) > 1000, 20), "ffmpeg doesn't record"
         t0 = time.time()
         mark("start")
+        threading.Thread(target=follow, daemon=True).start()
         time.sleep(1.2)
         speak(d, os.path.join(HERE, "en.wav"), "en")
         print("Notepad:", repr(text()), flush=True)
@@ -206,7 +225,7 @@ def record():
         mark("end")
         rec.communicate(b"q", timeout=30)
         with open(os.path.join(V, "times.json"), "w") as f:
-            json.dump(times, f)
+            json.dump({**times, "path": path}, f)
         print("written", os.path.getsize(take) >> 20, "MB; in use", title(in_use()), flush=True)
     finally:
         for e in d.events()[-12:]:
