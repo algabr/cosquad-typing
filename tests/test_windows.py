@@ -3,8 +3,6 @@
 It takes over the mouse and the keyboard meanwhile. Needs Python of the same version as the app's, and for the browsers' tests
 Edge, Chrome and Firefox. APP=<folder> tests another copy, and MICROPHONE=real one with a real (virtual) microphone.
 """
-import ctypes
-import ctypes.wintypes
 import gzip
 import http.server
 import json
@@ -21,7 +19,7 @@ import winreg
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from desk_windows import (APP, HERE, MODELS, PYTHON, SCALE, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, down,  # noqa: E402
-                          geometry, in_use, kind, point, put, set_scale, start_with_fewer_rights, tap, title, type_text, until, up, user32,
+                          geometry, in_use, kind, point, put, set_scale, start_with_fewer_rights, tap, title, type_text, under, until, up, user32,
                           window, windows)
 
 EN = "changes color depending on how"
@@ -598,7 +596,7 @@ def small_shape():
     logo = lambda: (small[0] + size // 2, small[1] + size // 2)
     point(*logo())
     whole = until(lambda: (g := geometry(d.bar))[2] > 300 and g, 3)
-    assert whole and whole[0] == small[0], f"it doesn't open to the right: {whole}"
+    assert whole and whole[0] == small[0], f"it doesn't open to the right: {whole}; the pointer is on {under(*logo())}, the bar is {d.bar}"
     point(200, 200)
     assert until(lambda: geometry(d.bar) == small, 4), f"it doesn't close: {geometry(d.bar)}"
     r = d.dictate("en.wav", hold=True)
@@ -607,11 +605,8 @@ def small_shape():
     assert until(lambda: geometry(d.bar) == small, 5), f"it isn't back in its place: {geometry(d.bar)}"
     x, y = logo()
     point(x, y)
-    under = lambda: (lambda w: f"{w} {kind(w)} {title(w)!r}")(user32.WindowFromPoint(ctypes.wintypes.POINT(round(x * SCALE), round(y * SCALE))))
-    before = under(), geometry(d.bar)
+    over = under(x, y)
     button(2)
-    time.sleep(0.01)
-    print(f"bar {d.bar}; before the press {before}; after it {under()}, {geometry(d.bar)}; in use {in_use()} {kind(in_use())}")
     for i in range(1, 11):
         point(x + i * 30, y - i * 30)
     button(4)
@@ -620,7 +615,7 @@ def small_shape():
     point(200, 200)
     moved = until(lambda: (g := geometry(d.bar))[2] == size and g, 5)
     near = lambda g, x, y: g and max(abs(g[0] - x), abs(g[1] - y)) <= 2
-    assert near(moved, small[0] + 300, small[1] - 300), f"dragged: {geometry(d.bar)}, before {small}"
+    assert near(moved, small[0] + 300, small[1] - 300), f"dragged: {geometry(d.bar)}, before {small}; the pointer was on {over}, the bar is {d.bar}"
     # So quickly that the button is up again before the app has seen much of it.
     x, y = moved[0] + size // 2, moved[1] + size // 2
     point(x, y)
@@ -634,7 +629,21 @@ def small_shape():
     point(200, 200)
     back = until(lambda: (g := geometry(d.bar))[2] == size and g, 5)
     assert near(back, moved[0] - 200, moved[1] + 100), f"dragged quickly: {geometry(d.bar)}, before {moved}"
-    moved = back
+    # So slowly that the pointer never leaves the logo.
+    x, y = back[0] + size // 2, back[1] + size // 2
+    point(x, y)
+    time.sleep(0.5)
+    button(2)
+    for i in range(1, 31):
+        user32.SetCursorPos(round((x + i * 2) * SCALE), round((y - i * 2) * SCALE))
+        time.sleep(0.02)
+    time.sleep(0.1)
+    button(4)
+    time.sleep(0.5)
+    point(200, 200)
+    moved = until(lambda: (g := geometry(d.bar))[2] == size and g, 5)
+    assert near(moved, back[0] + 60, back[1] - 60), f"dragged slowly: {geometry(d.bar)}, before {back}"
+    same("recordings after all that dragging", [e for e in d.events() if e[1] == "start"][1:], [])
     d.stop_app()
     d.start_app()
     assert until(lambda: geometry(d.bar) == moved, 5), f"another place after a restart: {geometry(d.bar)}, {moved}"

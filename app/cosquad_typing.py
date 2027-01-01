@@ -1639,7 +1639,7 @@ class Logo(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Record")
-        self.mode, self.level, self.angle, self.start = "idle", 0.0, 0, None
+        self.mode, self.level, self.angle, self.start, self.pulled = "idle", 0.0, 0, None, False
         self.fraction = None  # of a download
         self.turn = QTimer(self, interval=40)
         self.turn.timeout.connect(self._turn)
@@ -1692,15 +1692,17 @@ class Logo(QAbstractButton):
 
     def mousePressEvent(self, e):
         self.start = e.position().toPoint() if e.button() == Qt.MouseButton.LeftButton else None
+        self.pulled = False
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
         if self.start is not None and (e.position().toPoint() - self.start).manhattanLength() >= QApplication.startDragDistance():
             start, self.start = self.start, None
+            self.pulled = True
             self.setDown(False)  # no click
             self.dragged.emit(start, e.globalPosition().toPoint())
-            return
-        super().mouseMoveEvent(e)
+        elif not self.pulled:  # else it would be down again, as the bar stays under the pointer, and letting go would be a click
+            super().mouseMoveEvent(e)
 
 
 # ---------------------------------------------------------------- the settings window

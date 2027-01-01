@@ -205,6 +205,16 @@ def point(x, y):
     time.sleep(0.05)
 
 
+def under(x, y):
+    """Which window gets the clicks there."""
+    window, process = user32.WindowFromPoint(w.POINT(round(x * SCALE), round(y * SCALE))), w.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
+    handle, name, size = ctypes.windll.kernel32.OpenProcess(0x1000, False, process.value), ctypes.create_unicode_buffer(300), w.DWORD(300)
+    ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))
+    ctypes.windll.kernel32.CloseHandle(handle)
+    return f"{window} {kind(window)} {title(window)!r} of {name.value}"
+
+
 def button(flag):
     e = Input(type=0)
     e.u.mouse = MouseInput(0, 0, 0, flag, 0, 0)
