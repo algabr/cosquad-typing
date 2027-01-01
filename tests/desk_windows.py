@@ -36,6 +36,10 @@ class MouseInput(ctypes.Structure):
     _fields_ = [("x", w.LONG), ("y", w.LONG), ("data", w.DWORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", ctypes.c_size_t)]
 
 
+class ThreadInfo(ctypes.Structure):
+    _fields_ = [("size", w.DWORD), ("flags", w.DWORD), *((name, P) for name in ("active", "focus", "capture", "menu", "moving", "caret")), ("place", w.RECT)]
+
+
 class AnyInput(ctypes.Union):
     _fields_ = [("key", KeyInput), ("mouse", MouseInput)]
 
@@ -53,7 +57,7 @@ for dll, name, result, args in [
     (user32, "SendMessageTimeoutW", ctypes.c_ssize_t, [P, w.UINT, w.WPARAM, P, w.UINT, w.UINT, P]),
     (user32, "MoveWindow", w.BOOL, [P] + [ctypes.c_int] * 4 + [w.BOOL]), (user32, "PostMessageW", w.BOOL, [P, w.UINT, w.WPARAM, w.LPARAM]),
     (user32, "SendInput", w.UINT, [w.UINT, P, ctypes.c_int]), (user32, "MapVirtualKeyW", w.UINT, [w.UINT, w.UINT]),
-    (user32, "GetAsyncKeyState", ctypes.c_short, [ctypes.c_int]),
+    (user32, "GetAsyncKeyState", ctypes.c_short, [ctypes.c_int]), (user32, "GetGUIThreadInfo", w.BOOL, [w.DWORD, P]),
     (user32, "OpenClipboard", w.BOOL, [P]), (user32, "GetClipboardData", P, [w.UINT]), (user32, "SetClipboardData", P, [w.UINT, P]),
     (kernel32, "GlobalAlloc", P, [w.UINT, ctypes.c_size_t]), (kernel32, "GlobalLock", P, [P]), (kernel32, "GlobalUnlock", w.BOOL, [P]),
 ]:
@@ -84,6 +88,15 @@ def until(what, seconds=20.0):
         if result or time.monotonic() > end:
             return result
         time.sleep(0.04)
+
+
+def read(file):
+    """What is in a file; nothing while there is none, or while another program is just writing it."""
+    try:
+        with open(file, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def packs():
@@ -128,7 +141,7 @@ class PackServer:
 
 # ---------------------------------------------------------------- the user's hands
 
-KEYS = {"ctrl": 0xA2, "shift": 0xA0, "alt": 0xA4, "win": 0x5B, "space": 0x20, "tab": 9, "return": 13, "escape": 27, "backspace": 8, "home": 0x24,
+KEYS = {"ctrl": 0xA2, "shift": 0xA0, "rshift": 0xA1, "alt": 0xA4, "win": 0x5B, "space": 0x20, "tab": 9, "return": 13, "escape": 27, "backspace": 8, "home": 0x24,
         "end": 0x23, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "caps": 0x14, "nothing": 0xE8, **{f"f{n}": 0x6F + n for n in range(1, 13)},
         **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"}}
 
@@ -168,10 +181,13 @@ def tap(*all_keys):
 class Holding:
     """Keys that are held down: the last one repeats, as on a real keyboard."""
 
+    now = []  # those that are still down
+
     def __init__(self, keys):
         self.keys, self.off = keys, threading.Event()
         down(keys)
-        self.thread = threading.Thread(target=self._repeat)
+        Holding.now.append(self)
+        self.thread = threading.Thread(target=self._repeat, daemon=True)
         self.thread.start()
 
     def _repeat(self):
@@ -184,6 +200,8 @@ class Holding:
         """The keys stay down, but don't repeat any more."""
         self.off.set()
         self.thread.join()
+        if self in Holding.now:
+            Holding.now.remove(self)
 
     def end(self):
         self.rest()
@@ -213,6 +231,14 @@ def under(x, y):
     ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))
     ctypes.windll.kernel32.CloseHandle(handle)
     return f"{window} {kind(window)} {title(window)!r} of {name.value}"
+
+
+def taken_by():
+    """Where the pointer is, and which window has caught the mouse."""
+    info, at = (ctypes.c_size_t * 9)(72), w.POINT()  # GUITHREADINFO
+    user32.GetGUIThreadInfo(0, ctypes.byref(info))
+    user32.GetCursorPos(ctypes.byref(at))
+    return f"the pointer is at {at.x}, {at.y}, the left button is {'down' if user32.GetAsyncKeyState(1) & 0x8000 else 'up'}, caught by {info[3]} {kind(info[3])}"
 
 
 def button(flag):
@@ -276,8 +302,9 @@ def geometry(window):
 
 
 def put(window, *place):
-    """Moves a window, and gives it a size."""
+    """Moves a window, gives it a size, and waits until it is there."""
     user32.MoveWindow(window, *(round(n * SCALE) for n in place), True)
+    until(lambda: geometry(window)[:2] == [round(n) for n in place[:2]], 3)
 
 
 def set_scale(percent):
@@ -303,6 +330,12 @@ def in_use():
     return user32.GetForegroundWindow()
 
 
+def focus():
+    """The field or the window that gets the keys."""
+    info = ThreadInfo(size=ctypes.sizeof(ThreadInfo))
+    return info.focus if user32.GetGUIThreadInfo(0, ctypes.byref(info)) else None
+
+
 def activate(window):
     """Brings a window to the front: as another program, or else by a click on its title."""
     def now(by_hand=False):
@@ -318,6 +351,7 @@ def activate(window):
             time.sleep(0.1)
         return in_use() == window
     assert until(now, 2) or until(lambda: now(True), 4), f"{title(window)!r} can't be activated; in use is {title(in_use())!r}"
+    until(focus, 2)  # the window is in front before one of its fields gets the keys
     time.sleep(0.2)
 
 
@@ -439,8 +473,8 @@ class Desk:
             assert not os.listdir(self.languages) or self.wait("ready", after=n), "the speech engine didn't load"
 
     def stop_app(self):
-        self.ask("--quit")
-        self.app.wait(8)
+        answer = self.ask("--quit")
+        assert until(lambda: self.app.poll() is not None, 8), f"the app doesn't quit: {answer}; the last events: {self.events()[-3:]}"
 
     def ask(self, *args):
         """Starts the app once more, which passes the request on."""
@@ -466,6 +500,8 @@ class Desk:
         assert edit, "Notepad has no text field"
         activate(w)
         self.click_in(edit)
+        assert until(lambda: in_use() == w and focus() == edit, 5), (
+            f"Notepad's text field doesn't get the keys: in use is {title(in_use())!r}, the keys go to {focus()} {kind(focus())}, the field is {edit}")
         return w, lambda: text_of(edit)
 
     def click_in(self, window):
@@ -478,7 +514,8 @@ class Desk:
         open(self.typed, "a").close()
         cls = "WineConsoleClass" if WINE else "ConsoleWindowClass"
         before = windows(cls=cls)
-        reader = (f"import sys\nwhile True:\n line = input('$ ')\n with open({self.typed!r}, 'a', encoding='utf-8') as f: f.write(line + '\\n')")
+        prompt = os.path.join(self.home, "prompt")  # is there as soon as the console asks for a line
+        reader = (f"import sys\nopen({prompt!r}, 'w').close()\nwhile True:\n line = input('$ ')\n with open({self.typed!r}, 'a', encoding='utf-8') as f: f.write(line + '\\n')")
         script = os.path.join(self.home, "reader.py")
         with open(script, "w") as f:
             f.write(reader)
@@ -486,7 +523,8 @@ class Desk:
         self.start(*conhost, PYTHON, "-B", script, creationflags=0x10)  # CREATE_NEW_CONSOLE
         w = until(lambda: next((x for x in windows(cls=cls) if x not in before), None), 20)
         assert w, f"no console; there are {[(title(x), kind(x)) for x in windows()]}"
-        time.sleep(1)
+        assert until(lambda: os.path.exists(prompt), 20), f"the console {title(w)!r} doesn't ask for a line"
+        time.sleep(0.3)
         put(w, 60, 40, 700, 400)
         activate(w)
         self.click_in(w)
@@ -520,8 +558,7 @@ class Desk:
         return [e[2] for e in self.events()[after:] if e[1] == "say" and e[2]]
 
     def conf(self):
-        with open(self.conf_file, encoding="utf-8") as f:
-            return f.read()
+        return until(lambda: read(self.conf_file), 2)  # the app puts a new file in the place of the old one
 
     def saved(self, *wanted):
         """One of these gets into the settings file."""
@@ -583,7 +620,17 @@ class Desk:
         click(x + width - right, y + height - 23)
         time.sleep(0.2)
 
+    def settings(self, name="Cosquad Typing settings"):
+        """Opens the settings, and waits until they get the keys."""
+        self.button("left")
+        s = window(name=name, process=self.app.pid)
+        assert until(lambda: in_use() == s, 3), f"the settings aren't in use, but {title(in_use())!r}"
+        time.sleep(0.3)
+        return s
+
     def close(self):
+        for keys in list(Holding.now):  # after a failure
+            keys.end()
         left = [p.pid for p in reversed(self.procs) if p.poll() is None]
         for w_ in self.opened:  # some programs only start another one, and end
             process = w.DWORD()

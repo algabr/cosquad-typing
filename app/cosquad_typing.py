@@ -1727,7 +1727,7 @@ QWidget { color: $text; font-size: 13px; }
 #key { background: $button; border: 1px solid $keyline; border-bottom: 3px solid $keyline; border-radius: 6px; padding: 4px 10px;
        font-size: 14px; font-weight: bold; }
 #badge { background: $badge; color: $badgetext; border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: bold; }
-#demo { background: $ground; border-radius: 6px; padding: 6px 10px; font-family: Consolas, monospace; font-size: 13px; color: $demo; }
+#demo { background: $ground; border-radius: 6px; padding: 6px 10px; font-family: Consolas, monospace, "Segoe UI Symbol"; font-size: 13px; color: $demo; }
 QPushButton { background: $button; border: 2px solid transparent; border-radius: 8px; padding: 7px 14px; outline: none; }
 QPushButton:hover { background: $hover; }
 QPushButton:focus { border-color: $focus; }

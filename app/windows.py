@@ -151,11 +151,17 @@ def ask(window, message, a=0, b=0):
     return bool(user32.SendMessageTimeoutW(window, message, a, b, 2, 1500, None))  # SMTO_ABORTIFHUNG
 
 
+NO_TEXT = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",  # the taskbar
+           "Progman", "WorkerW")  # the desktop
+
+
 class System:
     """The few things the app has to know from Windows. Does what X11 does on Linux."""
 
     def active_window(self):
-        return user32.GetForegroundWindow() or 0
+        window, name = user32.GetForegroundWindow() or 0, ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(window, name, 64)
+        return 0 if name.value in NO_TEXT else window
 
     def window_classes(self, window):
         """The names of its program and of its kind."""
@@ -381,6 +387,9 @@ class Keys(QObject):
             self._rest()
 
     def _begin(self, at, hidden):
+        # The window sees only the modifiers: Ctrl+Shift alone would turn the text's direction or change the keyboard, Alt open a menu.
+        if self.keys[1]:
+            press([(UNUSED, 0, False), (UNUSED, 0, True)], ALONE)
         self.down_at = self.last_at = at
         self.hidden = hidden
         self._watch()
@@ -429,8 +438,6 @@ class Keys(QObject):
                 return hidden
             # Windows itself may not recognize the shortcut now, since the app may have let go of the modifiers.
             if not up and self._mask() == self.keys[1]:
-                if self.keys[1] & (ALT | SUPER):
-                    press([(UNUSED, 0, False), (UNUSED, 0, True)], ALONE)
                 self._begin(k.time, hidden=True)
                 return True
         if not up and k.vk not in NOT_TYPING:

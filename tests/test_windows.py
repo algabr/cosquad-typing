@@ -13,13 +13,14 @@ import subprocess as sp
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import winreg
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from desk_windows import (APP, HERE, MODELS, PYTHON, SCALE, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, down,  # noqa: E402
-                          geometry, in_use, kind, point, put, set_scale, start_with_fewer_rights, tap, title, type_text, under, until, up, user32,
+from desk_windows import (APP, HERE, MODELS, PYTHON, SCALE, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, child, click, clipboard, down,  # noqa: E402
+                          geometry, in_use, kind, point, put, read, set_scale, start_with_fewer_rights, taken_by, tap, title, type_text, under, until, up, user32,
                           window, windows)
 
 EN = "changes color depending on how"
@@ -34,6 +35,25 @@ def fine(r, live):
     same("messages", r["said"], [])
     same("the clipboard afterwards", clipboard(), "old")
     assert r["text"] and live in (None, r["live"] > 0), r
+
+
+def clear(text):
+    """Empties the text field, and waits until it is empty."""
+    tap("ctrl+a", "backspace")
+    assert until(lambda: not text(), 10), f"the text field doesn't get empty: {text()!r}"
+
+
+def once(text, then):
+    """Does something during a recording, but not before the first words are there: a person waits for them too."""
+    def do():
+        if not text():
+            assert until(text, 8), f"no words come; the last events: {Desk.now.events()[-4:]}"
+            before = ""
+            while text() != before:  # the first words, not only their first letter
+                before = text()
+                time.sleep(0.3)
+        then()
+    return do
 
 
 # ---------------------------------------------------------------- writing
@@ -73,12 +93,15 @@ def console(style):
 def powershell():
     """A prompt that does things of its own with every key."""
     d = Desk("fast", "language=en\n")
-    history = os.path.join(d.home, "history.txt")
+    history, prompt = os.path.join(d.home, "history.txt"), os.path.join(d.home, "prompt")
     before = windows(cls="ConsoleWindowClass")
     d.start(os.path.join(os.environ["SystemRoot"], "System32", "conhost.exe"), "powershell.exe", "-NoLogo", "-NoProfile", "-NoExit", "-Command",
-            f"Import-Module PSReadLine; Set-PSReadLineOption -HistorySavePath '{history}'", creationflags=0x10)
+            f"Import-Module PSReadLine; Set-PSReadLineOption -HistorySavePath '{history}'; Set-Content '{prompt}' ready",
+            creationflags=0x10)
     w = until(lambda: next((x for x in windows(cls="ConsoleWindowClass") if x not in before), None), 20)
-    time.sleep(5)
+    assert w, f"no console; there are {[(title(x), kind(x)) for x in windows() if title(x)]}"
+    assert until(lambda: os.path.exists(prompt), 60), f"PowerShell doesn't get ready in {title(w)!r}"
+    time.sleep(1)  # the prompt comes right after that
     put(w, 40, 40, 800, 400)
     d.click_in(w)
     tap("escape")
@@ -88,9 +111,9 @@ def powershell():
         tap("home")
         send_sign()
         tap("return")
-        until(lambda: os.path.exists(history) and r["text"] in open(history, encoding="utf-8").read(), 5)
-        with open(history, encoding="utf-8") as f:
-            same("the prompt's line", f.read().splitlines()[-1].rstrip(), "# " + r["text"])
+        line = lambda: (read(history).splitlines() or [""])[-1].rstrip()
+        until(lambda: line() == "# " + r["text"], 5)
+        same("the prompt's line", line(), "# " + r["text"])
 
 
 def send_sign():
@@ -106,16 +129,17 @@ def terminal_app():
     d = Desk("fast")
     d.typed = os.path.join(d.home, "typed")
     open(d.typed, "a").close()
-    script = os.path.join(d.home, "reader.py")
+    script, prompt = os.path.join(d.home, "reader.py"), os.path.join(d.home, "prompt")
     with open(script, "w") as f:
-        f.write(f"while True:\n line = input('$ ')\n with open({d.typed!r}, 'a', encoding='utf-8') as f: f.write(line + '\\n')")
+        f.write(f"open({prompt!r}, 'w').close()\nwhile True:\n line = input('$ ')\n with open({d.typed!r}, 'a', encoding='utf-8') as f: f.write(line + '\\n')")
     before = windows(cls="CASCADIA_HOSTING_WINDOW_CLASS")
     d.start(wt, "--window", "new", "--pos", "40,40", "--size", "90,24", PYTHON, "-B", script)
     w = until(lambda: next((x for x in windows(cls="CASCADIA_HOSTING_WINDOW_CLASS") if x not in before), None), 40)
     assert w, "Windows Terminal doesn't start"
-    time.sleep(3)
-    activate(w)
     try:
+        assert until(lambda: os.path.exists(prompt), 30), f"Windows Terminal doesn't ask for a line: {title(w)!r}"
+        time.sleep(1)
+        activate(w)
         d.click_in(w)
         for clip, hold in (("en.wav", True), ("ar.wav", False), ("en2.wav", False)):
             r = d.dictate(clip, hold=hold)
@@ -141,7 +165,7 @@ def browser(name, style):
                         if os.path.exists(p := os.path.join(os.environ.get(root, "C:\\"), file))), None)
         if not program:
             return f"skipped: {name} isn't installed"
-        page = ["", "", "", "", 0, 0]  # the two texts, the second as HTML, where the cursor is, how many clicks and keys came
+        page = ["", "", "", None, 0, 0]  # the two texts, the second as HTML, where the cursor is, how many clicks and keys came
 
         class Server(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -172,8 +196,10 @@ def browser(name, style):
         d.start(program, *options, f"http://127.0.0.1:{server.server_port}/", env=dict(os.environ))
         w = window(name="page:", seconds=60)
         d.opened.append(w)
+        assert until(lambda: page[3] is not None, 30), f"the page {title(w)!r} doesn't run"
         time.sleep(3)
         user32.ShowWindow(w, 9)
+        until(lambda: not user32.IsZoomed(w) and not user32.IsIconic(w), 5)
         put(w, 20, 20, 900, 640)
         activate(w)
         time.sleep(1)
@@ -217,19 +243,23 @@ def several_sentences():
 def typing_and_clicking():
     d = Desk("fast", "language=en\n")
     w, text = d.notepad()
-    r = d.dictate("en2.wav", during=lambda: type_text("z"), at=5)
+    r = d.dictate("en2.wav", during=once(text, lambda: type_text("z")), at=5)
     until(lambda: text().rstrip().endswith(r["text"][-15:]), 4)
     line = text()
     same("typed text", line.count("z"), 1)
     before, after = line.split("z")
     assert before and after.strip() and r["text"].endswith(after.strip()[-20:]), line
-    tap("ctrl+a", "backspace")
+    clear(text)
+    n = len(d.events())
     x, y, width, height = geometry(w)
-    r = d.dictate("en2.wav", during=lambda: click(x + width / 2, y + height / 2), at=5)
-    kept = next(e[2] for e in d.events()[::-1] if e[1] == "keep" and e[2])
-    line = text()  # a click under the text can put the cursor into the middle of it
-    assert any(line.startswith(kept[:i]) and line.rstrip().endswith(kept[i:].rstrip()) for i in range(len(kept) + 1)), (
-        "text from before the click was changed", line, kept)
+    r = d.dictate("en2.wav", during=once(text, lambda: click(x + width / 2, y + height / 2)), at=5)
+    kept = next((e[2] for e in d.events()[:n - 1:-1] if e[1] == "keep" and e[2]), None)
+    assert kept, f"the app didn't notice the click; the last events: {d.events()[-6:]}"
+    # a click under the text can put the cursor into the middle of it
+    whole = lambda line: any(line.startswith(kept[:i]) and line.rstrip().endswith(kept[i:].rstrip()) for i in range(len(kept) + 1))
+    until(lambda: whole(text()), 3)
+    line = text()
+    assert whole(line), ("text from before the click was changed", line, kept)
 
 
 def typing_all_the_time():
@@ -237,13 +267,16 @@ def typing_all_the_time():
     d = Desk("fast", "language=en\n")
     _, text = d.notepad()
     typed = "0123456789" * 9
+    n = len(d.events())
     r = d.dictate("en2.wav", "en.wav", during=lambda: type_text(typed, 0.1), at=1)
-    time.sleep(1)
+    digits = lambda: "".join(c for c in text() if c.isdigit())
+    until(lambda: digits() == typed, 3)
+    time.sleep(0.5)  # and they stay
     got = text()
-    same("the user's keys", "".join(c for c in got if c.isdigit()), typed)
+    same("the user's keys", digits(), typed)
     keeps = sum(e[1] == "keep" and bool(e[2]) for e in d.events())
     assert keeps > 3, f"the app hardly wrote meanwhile: {got}"
-    assert r["problem"] == "" and any("You typed or clicked" in said for said in r["said"]), r
+    assert r["problem"] == "" and until(lambda: any("You typed or clicked" in said for said in d.said(n)), 3), (r, d.said(n))
     return f"{keeps} times"
 
 
@@ -257,7 +290,8 @@ def real_keyboard():
         same("others' keys", [e for e in d.events() if e[1] == "keep"], [])
         type_text("abc DEF")
         same("the line", d.enter(), r["text"] + " abc DEF")
-    assert not any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10, 0x11, 0x12, 0x20)), "a key is stuck"
+    stuck = lambda: [hex(vk) for vk in (0x10, 0x11, 0x12, 0x20) if user32.GetAsyncKeyState(vk) & 0x8000]
+    assert until(lambda: not stuck(), 1), f"keys are stuck: {stuck()}"
 
 
 def finger_by_finger():
@@ -268,14 +302,14 @@ def finger_by_finger():
     for first in ("ctrl", "shift", "space"):
         n = len(d.events())
         keys = Holding(SHORTCUT)
-        d.wait("start", n, 5)
+        d.started(n)
         d.play("en.wav").wait()
         keys.rest()
         for name in (first, *(k for k in SHORTCUT.split("+") if k != first)):
             up(name)
             time.sleep(0.15)
         written = d.wait("written", n)
-        assert written and not written[2], written
+        assert written and not written[2], f"{first} first: {written}; the last events: {d.events()[-4:]}"
         wanted += written[3] + " "
     until(lambda: text() == wanted, 3)
     same("the text", text(), wanted)
@@ -301,80 +335,88 @@ def changing_windows():
     second = in_use()
     put(second, 720, 300, 540, 300)
     activate(first)
-    r = d.dictate("en.wav", during=lambda: d.click_in(second), at=3)
+    r = d.dictate("en.wav", during=once(text, lambda: d.click_in(second)), at=3)
     assert "changed windows" in r["problem"], r
+    until(lambda: clipboard() == r["text"], 3)
     same("the clipboard", clipboard(), r["text"])
+    assert until(lambda: in_use() == second, 3), f"in use is {title(in_use())!r}, not the other window"
     before = text()
     assert before and r["text"].startswith(before[:10]), before
     same("the other window", d.enter(), "")
     activate(first)
-    tap("ctrl+a", "backspace")
+    clear(text)
     r = d.dictate("en.wav", during=lambda: (activate(second), time.sleep(0.8), activate(first)), at=2)
     same("problem", r["problem"], "")
-    assert text().endswith(r["text"][-12:] + " "), text()
+    assert until(lambda: text().endswith(r["text"][-12:] + " "), 3), (text(), r["text"])
 
 
 def bar_buttons():
     d = Desk("fast")
     w, text = d.notepad()
     place = geometry(d.bar)
-    r = d.dictate("en.wav", during=lambda: d.button("right"), at=4, stop=False)
-    until(lambda: not text(), 3)
-    same("after cancel", (r["said"], text()), (["Cancelled."], ""))
-    r = d.dictate("en.wav", during=lambda: d.button("left"), at=4, stop=False)
+    n = len(d.events())
+    d.dictate("en.wav", during=once(text, lambda: d.button("right")), at=4, stop=False)
+    until(lambda: d.said(n) and not text(), 3)
+    same("after cancel", (d.said(n), text()), (["Cancelled."], ""))
+    r = d.dictate("en.wav", during=once(text, lambda: d.button("left")), at=4, stop=False)
     until(lambda: text() == r["text"] + " ", 3)
     same("after finish", text(), r["text"] + " ")
     same("the window in use", in_use(), w)
+    menus = lambda: [m for m in windows(process=d.app.pid) if m != d.bar and geometry(m)[3] > 60]
+    shown = lambda: [(title(m), kind(m), geometry(m)) for m in windows(process=d.app.pid)]
     d.button("language")
+    menu = (until(menus, 3) or [0])[0]
+    assert menu, f"no menu; the app shows {shown()}"
     time.sleep(0.4)
-    menu = next((m for m in windows(process=d.app.pid) if m != d.bar and geometry(m)[3] > 60), None)
-    assert menu, "no menu"
     same("the window in use with the menu", in_use(), w)
     x, y, width, height = geometry(menu)
     click(x + width / 2, y + 70)  # automatic, English, Arabic
     d.saved("language=ar")
     same("the window in use after the menu", in_use(), w)
+    assert until(lambda: not menus(), 3), f"the menu stays open: {shown()}"
     d.button("language")
+    assert until(menus, 3), f"no menu the second time; the app shows {shown()}"
     time.sleep(0.4)
     d.click_in(w)
-    assert until(lambda: len(windows(process=d.app.pid)) == 1, 3), "a click elsewhere doesn't close the menu"
-    tap("ctrl+a", "backspace")
+    assert until(lambda: len(windows(process=d.app.pid)) == 1, 3), f"a click elsewhere doesn't close the menu: {shown()}"
+    clear(text)
     n = len(d.events())
     d.button("logo")
     d.started(n)
     d.play("ar.wav").wait()
     d.button("logo")
     written = d.wait("written", n)
+    assert written, f"nothing was written by the logo; the last events: {d.events()[-4:]}"
     until(lambda: text() == written[3] + " ", 3)
     same("by the logo", text(), written[3] + " ")
     same("the window in use", in_use(), w)
+    until(lambda: geometry(d.bar) == place, 3)
     same("the bar's place", geometry(d.bar), place)
     point(place[0] + 90, place[1] + 20)
     button(8)  # the right one
     button(16)
+    menu = (until(menus, 3) or [0])[0]
+    assert menu, f"no menu by the right button; the app shows {shown()}"
     time.sleep(0.4)
-    menus = lambda: [m for m in windows(process=d.app.pid) if m != d.bar and geometry(m)[3] > 60]
-    menu = (menus() or [0])[0]
-    assert menu, "no menu by the right button"
     same("the window in use with the app's menu", in_use(), w)
     x, y, *_ = geometry(menu)
     click(x + 40, y + 20)  # Writing style
-    time.sleep(0.5)
-    inner = next((m for m in menus() if m != menu), None)
-    assert inner, "no menu in the menu"
+    inner = until(lambda: next((m for m in menus() if m != menu), None), 3)
+    assert inner, f"no menu in the menu; the app shows {shown()}"
+    time.sleep(0.4)
     same("the window in use with the inner menu", in_use(), w)
     x, y, width, height = geometry(inner)
     click(x + width / 2, y + height * 5 / 6)
     d.saved("style=end")
-    assert until(lambda: not menus(), 2), "the menus stay open"
+    assert until(lambda: not menus(), 2), f"the menus stay open: {shown()}"
     same("the window in use after the menus", in_use(), w)
     point(place[0] + 90, place[1] + 20)
     button(2)
     for i in range(1, 9):
         point(place[0] + 90 - i * 15, place[1] + 20 - i * 40)
     button(4)
+    assert until(lambda: geometry(d.bar)[1] < place[1] - 200, 3), f"the bar can't be moved: {geometry(d.bar)}, before {place}"
     time.sleep(0.5)
-    assert geometry(d.bar)[1] < place[1] - 200, "the bar can't be moved"
     same("the window in use after moving the bar", in_use(), w)
     time.sleep(1)  # just after a recording the button does nothing, in case a click on cancel comes too late
     d.button("right")
@@ -387,7 +429,7 @@ def stop_while_deleting():
     _, text = d.notepad()
     hits = 0
     for _ in range(5):
-        tap("ctrl+a", "backspace")
+        clear(text)
         type_text("keep me ")
         # The newer Notepad takes letters that it hasn't shown yet for commands, once Ctrl is down.
         assert until(lambda: text() == "keep me ", 5), f"before the recording: {text()!r}"
@@ -401,8 +443,11 @@ def stop_while_deleting():
         hits += bool(hit)
         r = d.wait("written", n)
         assert r, f"nothing was written; the last events: {d.events()[n:][-6:]}"
-        time.sleep(0.5)
-        same("the text", text(), "keep me " + r[3] + " " * bool(r[3]))
+        wanted = "keep me " + r[3] + " " * bool(r[3])
+        until(lambda: text() == wanted, 3)
+        same("the text", text(), wanted)
+        time.sleep(0.3)
+        same("the text a moment later", text(), wanted)
     return f"{hits} of 5 hit a deletion"
 
 
@@ -412,22 +457,46 @@ def lost_release(shortcut, conf):
         os.environ["LOSE_RELEASES"] = "1"
         d = Desk("fast", "language=en\n" + conf)
         _, text = d.notepad()
+        wanted = ""
         for i in range(4):
             n = len(d.events())
             tap(shortcut)
             d.started(n)
             playing = d.play("en.wav")
-            assert d.wait("change", n, 8), "nothing is written"
+            assert d.wait("change", n, 8), f"recording {i + 1}: nothing is written; the last events: {d.events()[-4:]}"
             playing.wait()
             tap(shortcut)
             r = d.wait("written", n, 15)
             assert r and r[2] == "" and EN in r[3], f"recording {i + 1}: {r}; the last events: {d.events()[-4:]}"
-            until(lambda: text() == (r[3] + " ") * (i + 1), 3)
+            wanted += r[3] + " "
+            until(lambda: text() == wanted, 3)
+            same(f"the text after recording {i + 1}", text(), wanted)
             time.sleep(0.8)
         lost = [e for e in d.events() if e[1] == "lost"]
         assert lost, "no release was lost, so this has tested nothing"
         return f"{len(lost)} releases lost"
     return test
+
+
+def text_direction():
+    """With an Arabic keyboard, Ctrl+Shift alone turns the direction of the text. The shortcut must not do that."""
+    user32.LoadKeyboardLayoutW("00000401", 0x80)  # KLF_NOTELLSHELL: it is there, but not in use
+    d = Desk("fast", "language=en\n")
+    w, text = d.notepad()
+    edit = child(w, "Edit", "RichEditD2DPT", "RICHEDIT50W")
+    if kind(edit) != "Edit":
+        return "skipped: the newer Notepad has no such direction"
+    from_right = lambda: bool(user32.GetWindowLongW(edit, -20) & 0x2000)  # WS_EX_RTLREADING
+    tap("ctrl+rshift")
+    if not until(from_right, 3):
+        return "skipped: Ctrl+Shift doesn't turn the text here"
+    for hold in (True, False):
+        r = d.dictate("en.wav", hold=hold)
+        fine(r, True)
+        assert from_right(), f"the shortcut has turned the text, hold={hold}"
+    until(lambda: not from_right(), 1)
+    tap("ctrl+shift")
+    assert until(lambda: not from_right(), 3), "Ctrl+Shift doesn't turn the text any more, so this has tested nothing"
 
 
 def control_meanwhile():
@@ -462,10 +531,12 @@ def administrator():
         _, text = d.notepad()
         r = d.dictate("en.wav")
         assert "administrator" in r["problem"], r
+        until(lambda: clipboard() == r["text"], 3)
         same("the clipboard", clipboard(), r["text"])
         same("the window", text(), "")
     finally:
         d.ask("--quit")
+        until(lambda: not windows(name="Cosquad Typing"), 8)  # else it still has the shortcut in the next test
 
 
 # ---------------------------------------------------------------- settings
@@ -486,13 +557,13 @@ def settings():
     """Everything by keyboard: Tab goes to the next control, the arrows choose a page, a language or a style."""
     d = Desk("careful")
     w, text = d.notepad()
-    d.button("left")
-    s = window(name=SETTINGS, process=d.app.pid)
-    assert until(lambda: in_use() == s, 3), "the settings aren't in use: " + title(in_use())
+    d.settings()
     press = lambda *keys: [(tap(k), time.sleep(0.25)) for k in keys]
     press("tab", "space", "ctrl+c")
+    time.sleep(0.5)
     assert "shortcut" not in d.conf(), "Ctrl+C was accepted"
     press("space", "escape")
+    time.sleep(0.5)
     assert windows(name=SETTINGS), "Esc closed the settings"
     press("space", "f9")
     d.saved("shortcut=F9")
@@ -502,8 +573,11 @@ def settings():
     assert until(at_login, 5), "start at login"
     press("space")
     assert until(lambda: not at_login(), 5), "start at login, off"
+    n = len(d.events())
     press("tab", "right", "right")
     d.saved("bar=hidden")
+    assert until(lambda: any("only while you record" in s for s in d.said(n)), 3), f"the bar doesn't say how it comes back: {d.said(n)}"
+    time.sleep(0.3)
     same("the window in use after the bar has said something", title(in_use()), SETTINGS)
     press("tab", "right")
     d.saved("colours=light", "colours=dark")
@@ -518,9 +592,9 @@ def settings():
     assert until(lambda: not windows(name="Cosquad Typing", process=d.app.pid), 8), "the bar isn't hidden"
     n = len(d.events())
     tap(SHORTCUT)
-    time.sleep(0.4)
+    time.sleep(1)
     same("recordings by the old shortcut", [e for e in d.events()[n:] if e[1] == "start"], [])
-    tap("ctrl+a", "backspace")
+    clear(text)
     n = len(d.events())
     keys = Holding("f9")
     d.started(n)
@@ -530,28 +604,29 @@ def settings():
     playing.wait()
     keys.end()
     r = d.wait("written", n)
+    assert r, f"nothing was written by the new shortcut; the last events: {d.events()[-4:]}"
     until(lambda: text() == r[3] + " ", 3)
     same("by the new shortcut", text(), r[3] + " ")
     assert until(lambda: not windows(name="Cosquad Typing", process=d.app.pid), 9), "the bar isn't hidden again"
     d.ask()
+    bar = lambda: windows(name="Cosquad Typing", process=d.app.pid)
+    assert until(bar, 5), "a second start doesn't bring the bar back"
     time.sleep(5)
-    assert windows(name="Cosquad Typing", process=d.app.pid), "a second start doesn't bring the bar back"
+    assert bar(), "a second start brings the bar back only for a moment"
 
 
 def my_words():
     d = Desk("fast", "language=en\n")
     w, text = d.notepad()
     d.dictate("en.wav")
-    tap("ctrl+a", "backspace")
-    d.button("left")
-    window(name=SETTINGS, process=d.app.pid)
-    time.sleep(0.5)
+    clear(text)
+    d.settings()
     for keys in ("tab", "shift+tab", "down", "down", "down", "tab", "tab"):
         tap(keys)
         time.sleep(0.2)
     type_text("Cabbage juice")
     tap("return")
-    time.sleep(0.3)
+    d.saved("Cabbage juice")
     type_text("nginx")
     tap("return")
     d.saved('[\\"Cabbage juice\\", \\"nginx\\"]')
@@ -562,6 +637,7 @@ def my_words():
     tap("return")
     d.saved(r["text"].rstrip(".")[:40])
     tap("escape")
+    assert until(lambda: not windows(name=SETTINGS), 3), "Esc doesn't close the settings"
     d.stop_app()
     d.start_app()
     activate(w)
@@ -607,6 +683,8 @@ def small_shape():
     point(x, y)
     over = under(x, y)
     button(2)
+    time.sleep(0.02)
+    over += f"; after the press {taken_by()}, and the bar was {geometry(d.bar)}"
     for i in range(1, 11):
         point(x + i * 30, y - i * 30)
     button(4)
@@ -658,15 +736,15 @@ def welcome():
     d = Desk(languages=None, have=(), source=server.url, start=False)
     d.start_app(wait=False)
     w = window(name="Welcome", process=d.app.pid)
-    d.bar = next(x for x in windows(name="Cosquad Typing", process=d.app.pid) if x != w)
-    time.sleep(0.8)
+    d.bar = until(lambda: next((x for x in windows(name="Cosquad Typing", process=d.app.pid) if x != w), None), 5)
+    assert d.bar, f"no bar beside the welcome: {[title(x) for x in windows(process=d.app.pid)]}"
     activate(w)
+    time.sleep(0.5)
     type_text("engl")
     time.sleep(0.4)
     picture("welcome-1")
     tap("tab", "space")
     d.saved("languages=en")
-    time.sleep(0.5)
     put(w, 10, 10, 600, 580)  # not under Windows' own messages in the corner, which take clicks even while they can't be seen
     x, y, width, height = geometry(w)
 
@@ -679,19 +757,19 @@ def welcome():
     time.sleep(1.5)
     picture("welcome-2")
     forward(3)
-    assert d.wait("ready"), "the language isn't loaded"
+    assert d.wait("ready"), f"the language isn't loaded: {os.listdir(d.languages)}, {d.events()[-3:]}"
     r = d.dictate("en.wav", hold=True)
     assert r["problem"] == "" and EN in r["text"], r
     picture("welcome-3")
     tap("ctrl+a", "ctrl+c")
-    time.sleep(0.3)
+    until(lambda: clipboard() == r["text"] + " ", 3)
     same("the box", clipboard(), r["text"] + " ")
     click(x + width - 68, y + height - 46)  # done
     assert until(lambda: not windows(name="Welcome"), 3), "the welcome stays"
     d.saved("welcomed=true")
     d.stop_app()
     d.start_app()
-    assert not windows(name="Welcome"), "the welcome comes again"
+    assert not until(lambda: windows(name="Welcome"), 2), "the welcome comes again"
 
 
 def languages():
@@ -702,12 +780,11 @@ def languages():
     with open(damaged, "wb") as f:
         f.write(b"TZF7 not really")
     d.start_app()
-    assert until(lambda: os.path.getsize(damaged) > 1e7 if os.path.exists(damaged) else False, 20), "it isn't downloaded again"
-    until(lambda: len([e for e in d.events() if e[1] == "ready"]) == 2, 15)
+    size = lambda: next((f.stat().st_size for f in os.scandir(d.languages) if f.path == damaged), 0)
+    assert until(lambda: size() > 1e7, 20), f"it isn't downloaded again: {size()} bytes, asked for {server.asked}"
+    assert until(lambda: len([e for e in d.events() if e[1] == "ready"]) >= 2, 15), f"Arabic isn't loaded after that: {d.events()[-4:]}"
     w, text = d.notepad()
-    d.button("left")
-    window(name=SETTINGS, process=d.app.pid)
-    time.sleep(0.5)
+    d.settings()
     for keys in ("tab", "shift+tab", "down", "tab"):
         tap(keys)
         time.sleep(0.2)
@@ -719,14 +796,16 @@ def languages():
     activate(w)
     r = d.dictate("en.wav")  # the others go on working during the download
     assert EN in r["text"], r
-    assert d.wait("ready", count), "French isn't loaded"
+    assert d.wait("ready", count), f"French isn't loaded: {os.listdir(d.languages)}, {d.events()[-3:]}"
     same("downloads", server.asked, ["ar.tzf.gz", "fr-de.tzf.gz"])
-    tap("ctrl+a", "backspace")
+    activate(w)
+    clear(text)
     r = d.dictate("fr.wav")
     assert "contrôle de sa voiture" in r["text"], r
     until(lambda: text() == r["text"] + " ", 3)
     same("the text", text(), r["text"] + " ")
     if not WINE:
+        until(lambda: len(d.engines()) == 1, 4)
         same("engines", len(d.engines()), 1)
     activate(window(name=SETTINGS, process=d.app.pid))
     count = len(d.events())
@@ -753,18 +832,23 @@ def silence():
     d = Desk()
     _, text = d.notepad()
     clipboard("old")
+    n = len(d.events())
     tap(SHORTCUT)
+    d.started(n)
     time.sleep(3.6)
     tap(SHORTCUT)
-    d.wait("written")
-    assert "No sound" in d.said()[-1], d.said()
+    assert d.wait("written", n), f"the recording doesn't end; the last events: {d.events()[-4:]}"
+    assert until(lambda: "No sound" in "".join(d.said(n)[-1:]), 3), d.said()
+    time.sleep(0.3)
     same("the text and the clipboard", (text(), clipboard()), ("", "old"))
     n = len(d.events())
     d.ask("--toggle")
     assert d.wait("start", n, 3), "--toggle doesn't record"
+    d.started(n)
     d.play("en.wav").wait()
     d.ask("--toggle")
     r = d.wait("written", n)
+    assert r, f"nothing was written by --toggle; the last events: {d.events()[-4:]}"
     until(lambda: text() == r[3] + " ", 3)
     same("by --toggle", text(), r[3] + " ")
     engines = d.engines()
@@ -815,7 +899,7 @@ def microphone_breaks():
     d = Desk("fast", "language=en\n")
     _, text = d.notepad()
     tap(SHORTCUT)
-    assert d.wait("start", 0, 5), "it doesn't record"
+    d.started(0)
     with open(d.sound + ".new", "w") as f:
         f.write("broken")
     os.replace(d.sound + ".new", d.sound)
@@ -844,11 +928,14 @@ def slow_tap():
         keys = Holding(SHORTCUT)
         time.sleep(0.12 + hold)
         keys.end()
-        time.sleep(1)
-        same(f"hold {hold}", [e[1] for e in d.events()[seen:] if e[1] in ("start", "stop")], wanted)
+        got = lambda: [e[1] for e in d.events()[seen:] if e[1] in ("start", "stop")]
+        until(lambda: len(got()) >= len(wanted), 3)
+        time.sleep(1)  # and nothing more
+        same(f"hold {hold}", got(), wanted)
         if wanted == ["start"]:
             tap(SHORTCUT)
-        time.sleep(2)
+        assert d.wait("written", seen, 10), f"hold {hold}: the recording doesn't end; the last events: {d.events()[-4:]}"
+        time.sleep(0.5)
 
 
 def engine_crash():
@@ -858,11 +945,11 @@ def engine_crash():
     tap(SHORTCUT)
     d.started(n)
     d.play("en.wav")
-    assert d.wait("change", seconds=8), "nothing is written"
+    assert d.wait("change", seconds=8), f"nothing is written; the last events: {d.events()[-4:]}"
     sp.run(["taskkill", "/f", "/im", "voice-engine.exe"], capture_output=True)
-    assert "engine stopped" in d.wait("gave up", seconds=5)[2]
+    assert "engine stopped" in (d.wait("gave up", n, 5) or "  ?")[2], d.events()[-4:]
     time.sleep(3)
-    tap("ctrl+a", "backspace")
+    clear(text)
     r = d.dictate("en.wav")
     until(lambda: text() == r["text"] + " ", 3)
     same("the text", text(), r["text"] + " ")
@@ -875,7 +962,7 @@ def busy_computer():
     others = [sp.Popen([sys.executable, "-c", "import time\nend = time.time() + 40\nwhile time.time() < end: pass"]) for _ in range(os.cpu_count())]
     try:
         for hold in (True, False):
-            tap("ctrl+a", "backspace")
+            clear(text)
             r = d.dictate("en.wav", hold=hold)
             until(lambda: text() == r["text"] + " ", 5)
             same("the text", text(), r["text"] + " ")
@@ -914,13 +1001,18 @@ def installer():
         same("the log", f.read(), "")
     sp.run([os.path.join(folder, "uninstall.exe"), "/S"], timeout=60)
     assert until(lambda: not os.path.exists(folder), 40), os.listdir(folder)
-    assert not os.path.exists(menu) and not windows(name="Welcome"), "something is left"
+    assert until(lambda: not os.path.exists(menu) and not windows(name="Welcome"), 5), (
+        f"something is left: in the Start menu {os.path.exists(menu)}, windows {[title(x) for x in windows(name='Welcome')]}")
     assert os.path.exists(data), "the user's settings are gone"
-    try:
-        winreg.OpenKey(winreg.HKEY_CURRENT_USER, key).Close()
-        raise AssertionError("it is still in the list of programs")
-    except FileNotFoundError:
-        pass
+
+    def listed():
+        try:
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, key).Close()
+            return True
+        except FileNotFoundError:
+            return False
+
+    assert until(lambda: not listed(), 5), "it is still in the list of programs"
     sp.run([setup, "/S"], timeout=120)  # for the other tests
     return version
 
@@ -969,7 +1061,7 @@ TESTS = {
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
     "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
-    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks,
+    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "text-direction": text_direction,
     "lost-release": lost_release(SHORTCUT, ""), "lost-release-f9": lost_release("f9", "shortcut=F9\n"), "shortcut-taken": shortcut_taken,
     "slow-tap": slow_tap, "engine-crash": engine_crash, "busy-computer": busy_computer, "pictures": pictures,
 }
@@ -981,9 +1073,9 @@ def single(name):
     try:
         print(TESTS[name]() or "")
         return 0
-    except AssertionError as e:
+    except Exception as e:
         failed = True
-        print("\n   ", e)
+        print("\n   ", e if isinstance(e, AssertionError) else traceback.format_exc())
         picture("failed-" + name)
         return 1
     finally:
