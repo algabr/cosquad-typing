@@ -1,0 +1,26 @@
+#include <winver.h>
+1 ICON "cosquad-typing.ico"
+1 24 "launcher.manifest"
+1 VERSIONINFO
+FILEVERSION NUMBERS
+PRODUCTVERSION NUMBERS
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Cosquad"
+      VALUE "FileDescription", "Cosquad Typing"
+      VALUE "FileVersion", VERSION
+      VALUE "InternalName", "Cosquad Typing"
+      VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "OriginalFilename", "Cosquad Typing.exe"
+      VALUE "ProductName", "Cosquad Typing"
+      VALUE "ProductVersion", VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 0x4B0
+  END
+END

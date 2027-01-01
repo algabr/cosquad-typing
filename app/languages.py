@@ -7,6 +7,7 @@ import collections
 import hashlib
 import os
 import shutil
+import sys
 import zlib
 
 from PyQt6.QtCore import QObject, QTimer, QUrl, pyqtSignal
@@ -186,8 +187,11 @@ class Library(QObject):
     def __init__(self, settings, folder=None, source=None):
         super().__init__()
         self.settings = settings
-        data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-        self.folder = folder or os.path.join(data, "cosquad-typing", "languages")
+        if sys.platform == "win32":
+            own = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Cosquad Typing")
+        else:
+            own = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "cosquad-typing")
+        self.folder = folder or os.path.join(own, "languages")
         # Any copy of the files will do, since each has to have the right checksum.
         self.source = source or os.environ.get("COSQUAD_TYPING_SOURCE") or SOURCE.format(revision=REVISION)
         self.codes = []  # one of each language, in the order they were added

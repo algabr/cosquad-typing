@@ -5,13 +5,14 @@ import os
 import signal
 import sys
 import time
+import wave
 
 sys.dont_write_bytecode = True
 folder = sys.argv.pop(1)
 sys.path.insert(0, folder)
 import cosquad_typing as v  # noqa: E402
 
-out = open(os.path.expanduser("~/events"), "a", buffering=1)
+out = open(os.environ.get("EVENTS") or os.path.expanduser("~/events"), "a", buffering=1, encoding="utf-8")
 
 
 def log(*what):
@@ -53,6 +54,8 @@ note(v.Panel, "_written", lambda p, problem: ["written", problem, p.recent[0] if
 note(v.Panel, "_give_up", lambda p, why: ["gave up", why])
 note(v.Writer, "_change", lambda w, erase, insert, _: ["change", erase, insert])
 note(v.Writer, "_keep", lambda w: ["keep", w.written])
+if hasattr(v, "Typist"):
+    note(v.Typist, "_change", lambda w, erase, insert, _: ["change", erase, insert])
 if hasattr(v, "Paster"):  # on Wayland
     note(v.Paster, "_offer", lambda w, _: ["change", 0, w.full + v.gap(w.full)])
     note(v.Paster, "_copy", lambda w, why: ["copied", why, w.keyboard and w.keyboard.state, w.clipboard.reads, w.clipboard.owned() is not None])
@@ -65,7 +68,32 @@ def break_connection(*_):
     next(o for o in gc.get_objects() if isinstance(o, v.Desktop)).wire.send(99999, 7)
 
 
-signal.signal(signal.SIGUSR1, break_connection)
+class PlayedFiles(v.Recorder):
+    """A microphone that hears the files named in the file TEST_SOUND, on Windows."""
+
+    def _record(self):
+        place, sound, began, sent = os.environ["TEST_SOUND"], b"", time.monotonic(), 0
+        if os.path.exists(place):
+            os.remove(place)  # from before
+        while self.end_at is None or time.monotonic() < self.end_at:
+            if os.path.exists(place):
+                with open(place, encoding="utf-8") as f:
+                    files = f.read().split("\n")
+                os.remove(place)
+                for file in files:
+                    with wave.open(file) as f:
+                        sound += f.readframes(f.getnframes())
+            time.sleep(0.02)
+            while (time.monotonic() - began) * 32000 > sent + self.PIECE:
+                self.audio.emit(sound[:self.PIECE].ljust(self.PIECE, b"\0"))
+                sound, sent = sound[self.PIECE:], sent + self.PIECE
+        return ""
+
+
+if os.environ.get("TEST_SOUND"):
+    v.Recorder = PlayedFiles
+if hasattr(signal, "SIGUSR1"):
+    signal.signal(signal.SIGUSR1, break_connection)
 v.__file__ = os.path.join(folder, "cosquad_typing.py")
 sys.argv[0] = v.__file__
 sys.exit(v.main())

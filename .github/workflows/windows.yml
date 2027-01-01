@@ -1,0 +1,101 @@
+# Builds the Windows installer and tries it on GitHub's Windows computers. It publishes nothing.
+name: Windows
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build/windows/parts
+            engine/target/x86_64-pc-windows-gnu
+            models
+          key: build-${{ hashFiles('engine/**/*.rs', 'engine/Cargo.lock', 'packaging/*.sh') }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64 nsis unzip
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: packaging/build-windows.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: "*.exe"
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2022, windows-2025, windows-11-arm]
+        part: [0, 1, 2, 3]
+        microphone: [played]
+        include:
+          - {on: windows-2025, part: 0, microphone: real}
+    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.part }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    env:
+      MODELS: C:\models
+      APP: C:\test\app
+      APP_PYTHON: C:\test\app\runtime\python.exe
+      PICTURES: C:\pictures
+      MICROPHONE: ${{ matrix.microphone }}
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: C:\installer
+      - uses: actions/cache@v6
+        with:
+          path: C:\models
+          key: languages-1
+          enableCrossOsArchive: true
+      - name: Languages, a copy of the app and Python for the tests
+        shell: pwsh
+        run: |
+          python tests\test_windows.py --get
+          $setup = (Get-Item C:\installer\*.exe).FullName
+          "INSTALLER=$setup" >> $env:GITHUB_ENV
+          Start-Process -Wait $setup /S
+          New-Item -ItemType Directory C:\test | Out-Null
+          Copy-Item -Recurse "$env:LOCALAPPDATA\Programs\Cosquad Typing" C:\test\app
+          Invoke-WebRequest https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip -OutFile C:\test\python.zip
+          if ((Get-FileHash C:\test\python.zip).Hash -ne "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159") { throw "wrong checksum" }
+          Expand-Archive C:\test\python.zip C:\test\python
+          Copy-Item C:\test\python\python.exe C:\test\app\runtime
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1280 -Height 1024 -Force }
+      - name: A virtual sound card, whose microphone hears what the computer plays
+        if: matrix.microphone == 'real'
+        shell: pwsh
+        run: |
+          git init -q C:\sound; cd C:\sound
+          git fetch -q --depth 1 https://github.com/LABSN/sound-ci-helpers 55846af113d30a2e6aa99be178b41a59ea92c759
+          git checkout -q FETCH_HEAD
+          .\windows\setup_sound.ps1
+      - name: Tests
+        if: matrix.microphone != 'real'
+        shell: pwsh
+        run: python -B tests\test_windows.py
+        env:
+          PART: ${{ matrix.part }}/4
+      - name: Tests with the microphone
+        if: matrix.microphone == 'real'
+        shell: pwsh
+        run: python -B tests\test_windows.py notepad-careful notepad-fast notepad-end microphone console-fast
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.on }}-${{ matrix.microphone }}-${{ matrix.part }}
+          path: C:\pictures
+          if-no-files-found: ignore
