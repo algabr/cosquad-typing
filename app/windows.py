@@ -68,6 +68,7 @@ for dll, name, result, args in [
     (user32, "GetClassNameW", ctypes.c_int, [P, w.LPWSTR, ctypes.c_int]),
     (user32, "GetAsyncKeyState", ctypes.c_short, [ctypes.c_int]),
     (user32, "GetGUIThreadInfo", w.BOOL, [w.DWORD, P]),
+    (user32, "SystemParametersInfoW", w.BOOL, [w.UINT, w.UINT, P, w.UINT]),
     (user32, "SendMessageTimeoutW", LONG_PTR, [P, w.UINT, P, P, w.UINT, w.UINT, P]),
     (user32, "GetCursorPos", w.BOOL, [ctypes.POINTER(Point)]),
     (user32, "WindowFromPoint", P, [Point]),
@@ -287,6 +288,14 @@ class Placed:
         return self.erase, len(self.text)
 
 
+def repeat_delay():
+    """How long this user's keyboard waits at most, in ms, before a key that is held comes again."""
+    delay, slow = w.DWORD(3), (w.DWORD * 6)(24)  # FILTERKEYS: its size, flags, and the times to accept, to wait, to repeat and to bounce
+    user32.SystemParametersInfoW(0x16, 0, ctypes.byref(delay), 0)  # SPI_GETKEYBOARDDELAY: 0 to 3
+    user32.SystemParametersInfoW(0x32, 24, ctypes.byref(slow), 0)  # SPI_GETFILTERKEYS, a help for people whose hands are not steady
+    return max(250 * (1 + min(delay.value, 3)), sum(slow[2:5]) if slow[1] & 1 else 0)
+
+
 class Keys(QObject):
     """The shortcut in every window, and what the user does while text is being written. Does what Hotkey and Touches do on Linux.
 
@@ -306,7 +315,7 @@ class Keys(QObject):
         self.active = False  # is the shortcut on?
         self.down_at = None  # when it was pressed, in ms
         self.hidden = False  # was that kept from Windows?
-        self.last_at = 0  # when it came last, as it repeats while it is held
+        self.last_at = self.repeats_after = 0  # when it came last, as it repeats while it is held, and after how many ms at most
         self.count = 0  # keys and clicks of the user
         self.writing = False
         self.piece = None
@@ -353,6 +362,7 @@ class Keys(QObject):
         if self.hook:
             return
         self.lifted = set()
+        self.repeats_after = repeat_delay() + 150
         self.hook = user32.SetWindowsHookExW(13, self._on_key, kernel32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
         self.timer = user32.SetTimer(None, 0, self.LOOK, None)
 
@@ -408,8 +418,8 @@ class Keys(QObject):
                 self._end(self.last_at)  # the shortcut is pressed anew, so it was let go: Windows leaves the hook out when it is late
             return False
         if self.keys and k.vk == self.keys[0] and self.active:
-            if self.down_at is not None and not up and self.hidden and (k.time - self.last_at) & 0xFFFFFFFF > 1200:
-                self._end(self.last_at)  # no keyboard waits that long before it repeats: this is a new press
+            if self.down_at is not None and not up and self.hidden and (k.time - self.last_at) & 0xFFFFFFFF > self.repeats_after:
+                self._end(self.last_at)  # a key that is held would have repeated before: this is a new press
             if self.down_at is not None:
                 if not up:
                     self.last_at = k.time
