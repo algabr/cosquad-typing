@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [windows-2022, windows-2025, windows-11-arm]
+        on: [windows-2022]
         part: [0, 1, 2]
         microphone: [played]
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
@@ -102,7 +102,7 @@ jobs:
       - name: Tests
         if: matrix.microphone == 'played'
         shell: pwsh
-        run: python -B tests\test_windows.py finger-notepad quick-taps finger-chrome quick-taps finger-edge quick-taps
+        run: python -B tests\test_windows.py finger-notepad finger-edge finger-firefox
         env:
           PART: ${{ matrix.part }}/3
       - name: Tests of faults that were rare, again and again

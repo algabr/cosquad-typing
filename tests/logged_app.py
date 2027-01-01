@@ -241,6 +241,18 @@ if v.WINDOWS and os.environ.get("LEAVE_OUT"):
         return sees(self, k, up)
 
     v.windows.Keys._keep_back = leave_out
+if v.WINDOWS and os.environ.get("LOG_KEYS"):
+    see = v.windows.Keys._keep_back
+
+    def seen(self, k, up):
+        """Logs the keys that don't come from the app."""
+        mine, before = k.flags & 0x10 and k.extra & 0xFFFFFF00 == v.windows.OURS & 0xFFFFFF00, (self._mask(), self.down_at, self.active)
+        hidden = see(self, k, up)
+        if not mine:
+            log("key", hex(k.vk), "up" if up else "down", hex(k.flags), "kept back" if hidden else "", "modifiers, pressed at and active:", *before)
+        return hidden
+
+    v.windows.Keys._keep_back = seen
 if v.WINDOWS and hasattr(v.windows, "Hands"):
     look = v.windows.Hands.moved_cursor
 

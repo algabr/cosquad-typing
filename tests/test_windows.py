@@ -260,6 +260,7 @@ def finger(name):
             return f"skipped: {name} isn't installed"
         if WINE:
             return "skipped: Wine has no fingers"
+        os.environ["LOG_KEYS"] = "1"
         d = Desk("fast", "language=en\n")
         if name == "notepad":
             w, text = d.notepad()
