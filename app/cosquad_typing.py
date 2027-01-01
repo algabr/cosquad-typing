@@ -55,7 +55,7 @@ from languages import BASES, LANGUAGES, Library, find, megabytes, quality
 if WINDOWS:
     import windows
 
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 NAME = "Cosquad Typing"  # the same in every language
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_SHORTCUT = "Ctrl+Shift+Space"
@@ -1050,11 +1050,16 @@ class Typist(Writer):
             if not self.piece.done:
                 if now - self.sent_at > 2:
                     self._block(tr("This window didn't take the text, so it was copied instead."))
+                elif now - self.asked_at > 0.3:
+                    self.asked_at = now
+                    self.piece.ask()
                 return
             erased, typed = self.piece.typed()
             self.written = self.written[:len(self.written) - erased] + self.insert[:typed]
             self.erase, self.insert = self.erase - erased, self.insert[typed:]
             self.piece = None
+        if self.touches.finger():
+            return
         if not (self.erase or self.insert) or self.x.active_window() != self.window or self.touches.others():
             self.keys_timer.stop()
             self.busy = False
@@ -1065,7 +1070,7 @@ class Typist(Writer):
             if self.held() or now - self.waiting_since > 3:
                 self.touches.lift_modifiers()
             return
-        self.waiting_since, self.sent_at = None, now
+        self.waiting_since, self.sent_at, self.asked_at = None, now, now
         self.piece = self.touches.send(self.window, self.erase, self.insert[:self.AT_ONCE])
 
     def _block(self, why):
@@ -2868,6 +2873,8 @@ class Panel(QWidget):
             if WINDOWS:
                 self.hotkey = self.touches = windows.Keys(parse_shortcut)
                 self.writer = Typist(self.x, self.touches)
+                for signal in (*(b.pressed for b in (self.logo, self.language, self.left, self.right)), self.languages_menu.triggered):
+                    signal.connect(self.touches.on_bar)
             else:
                 self.hotkey = Hotkey()
                 self.touches = Touches(self.hotkey)
@@ -2960,7 +2967,7 @@ class Panel(QWidget):
             for menu in (self.menu, self.languages_menu):
                 without_focus(menu)
                 menu.triggered.connect(menu.close)
-                menu.aboutToShow.connect(self.menu_timer.start)  # nothing tells such a menu about clicks elsewhere
+                menu.aboutToShow.connect(self._watch_menus)  # nothing tells such a menu about clicks elsewhere
         self.row = QHBoxLayout()
         self.row.setSpacing(6)
         self.rest = [middle, self.language, split, self.left, self.right]
@@ -3096,11 +3103,16 @@ class Panel(QWidget):
         self.leave_timer.start()
         super().leaveEvent(e)
 
+    def _watch_menus(self):
+        self.presses = self.x.presses()
+        self.menu_timer.start()
+
     def _close_menus(self):
         menus = [menu for menu in (self.menu, self.languages_menu) if menu.isVisible()]
+        before, self.presses = self.presses, self.x.presses()
         if not menus:
             self.menu_timer.stop()
-        elif self.x.pointer_down() and not isinstance(QApplication.topLevelAt(QCursor.pos()), QMenu):
+        elif self.presses != before and not isinstance(QApplication.topLevelAt(QCursor.pos()), QMenu):
             for menu in menus:
                 menu.close()
 
@@ -3131,6 +3143,8 @@ class Panel(QWidget):
             self.settings.setValue("position", self.spot)
 
     def mousePressEvent(self, e):
+        if WINDOWS:
+            self.touches.on_bar()
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag(e.position().toPoint(), e.globalPosition().toPoint())
 

@@ -1,8 +1,9 @@
 """Cosquad Typing on Windows: the shortcut, the keys that write the text, the microphone and the start at login.
 
 The text goes to the window in use as keys, without the clipboard. While the user dictates, a keyboard hook sees every key
-before its window does. So it notices the user's own typing in time, and keeps back the rest of the app's own keys then. At
-all other times there is no hook, and the app only hears of its shortcut.
+before its window does. So it notices the user's own typing in time, and keeps back the rest of the app's own keys then.
+Windows also tells it about fingers and pens on the screen meanwhile. At all other times there is no hook, and the app only
+hears of its shortcut.
 """
 import ctypes
 import os
@@ -13,15 +14,15 @@ import time
 import winreg
 from ctypes import wintypes as w
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from texts import tr
 
 FOLDER = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Cosquad Typing")  # languages and settings
 
 P, LONG_PTR = ctypes.c_void_p, ctypes.c_ssize_t
-user32, kernel32, advapi32, winmm, shell32 = (ctypes.WinDLL(name, use_last_error=True)
-                                              for name in ("user32", "kernel32", "advapi32", "winmm", "shell32"))
+user32, kernel32, advapi32, winmm, shell32, hid = (ctypes.WinDLL(name, use_last_error=True)
+                                                   for name in ("user32", "kernel32", "advapi32", "winmm", "shell32", "hid"))
 
 
 class Point(ctypes.Structure):
@@ -46,6 +47,14 @@ class AnyInput(ctypes.Union):
 
 class Input(ctypes.Structure):
     _fields_ = [("type", w.DWORD), ("u", AnyInput)]
+
+
+class Source(ctypes.Structure):  # RAWINPUTDEVICE
+    _fields_ = [("page", w.USHORT), ("usage", w.USHORT), ("flags", w.DWORD), ("target", P)]
+
+
+class Report(ctypes.Structure):  # RAWINPUT of a device that is no mouse or keyboard. The data follow
+    _fields_ = [("type", w.DWORD), ("whole", w.DWORD), ("device", P), ("more", w.WPARAM), ("size", w.DWORD), ("count", w.DWORD)]
 
 
 class WaveFormat(ctypes.Structure):
@@ -84,6 +93,11 @@ for dll, name, result, args in [
     (user32, "PostThreadMessageW", w.BOOL, [w.DWORD, w.UINT, w.WPARAM, w.LPARAM]),
     (user32, "SetTimer", ctypes.c_size_t, [P, ctypes.c_size_t, w.UINT, P]),
     (user32, "KillTimer", w.BOOL, [P, ctypes.c_size_t]),
+    (user32, "CreateWindowExW", P, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, *[P] * 4]),
+    (user32, "RegisterRawInputDevices", w.BOOL, [P, w.UINT, w.UINT]),
+    (user32, "GetRawInputData", w.UINT, [P, w.UINT, P, ctypes.POINTER(w.UINT), w.UINT]),
+    (user32, "GetRawInputDeviceInfoW", w.UINT, [P, w.UINT, P, ctypes.POINTER(w.UINT)]),
+    (hid, "HidP_GetUsages", ctypes.c_long, [ctypes.c_int, w.USHORT, w.USHORT, P, ctypes.POINTER(w.ULONG), P, P, w.ULONG]),
     (kernel32, "GetModuleHandleW", P, [w.LPCWSTR]),
     (kernel32, "GetCurrentThreadId", w.DWORD, []),
     (kernel32, "GetCurrentProcess", P, []),
@@ -124,7 +138,9 @@ KEYS = {"space": 0x20, "pause": 0x13, "scroll_lock": 0x91, "menu": 0x5D, "insert
 SHOWN = {"scroll_lock": "Scroll_Lock", "pageup": "PageUp", "pagedown": "PageDown"}
 SIGNS = range(0xBA, 0xE3)  # keys whose sign depends on the keyboard
 
-OURS, ALONE = 0x43515459, 0x4351545A  # marks on the app's own keys: text, and help for the modifiers
+# Marks on the app's own keys: text, help for the modifiers, and the question whether all keys before it are through. Those of
+# a text also have their number, above the lower 32 bits.
+OURS, ALONE, THROUGH = 0x43515459, 0x4351545A, 0x4351545B
 
 
 def is_down(vk):
@@ -134,10 +150,10 @@ def is_down(vk):
 def press(keys, mark):
     """Sends (key, sign, is it let go) to the window in use, all at once."""
     events = (Input * len(keys))()
-    for e, (vk, sign, up) in zip(events, keys):
+    for i, (e, (vk, sign, up)) in enumerate(zip(events, keys)):
         e.type = 1  # a key
         e.u.key = KeyInput(vk, sign or (user32.MapVirtualKeyW(vk, 0) if vk else 0),
-                           (2 if up else 0) | (4 if sign else 0) | (1 if vk in (*SUPERS, 0xA3, 0xA5) else 0), 0, mark)
+                           (2 if up else 0) | (4 if sign else 0) | (1 if vk in (*SUPERS, 0xA3, 0xA5) else 0), 0, mark | i << 32)
     return user32.SendInput(len(events), events, ctypes.sizeof(Input)) == len(events)
 
 
@@ -158,6 +174,8 @@ CONSOLES = ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "VirtualConso
 
 class System:
     """The few things the app has to know from Windows. Does what X11 does on Linux."""
+
+    _asking, _presses = threading.Lock(), 0  # for all of them together, since Windows tells of a short press only once
 
     def active_window(self):
         window, name = user32.GetForegroundWindow() or 0, ctypes.create_unicode_buffer(64)
@@ -220,8 +238,13 @@ class System:
         finally:
             kernel32.CloseHandle(handle)
 
-    def pointer_down(self):
-        return any(map(is_down, (1, 2, 4)))
+    def presses(self):
+        """A number that grows with every press of a mouse button, and while one is down."""
+        with self._asking:
+            # The lowest bit: pressed since this app has last asked, such as by a tap on a touchpad. So this has to ask for all three.
+            if any([user32.GetAsyncKeyState(vk) & 0x8001 for vk in (1, 2, 4)]):
+                System._presses += 1
+            return System._presses
 
     def pointer_elsewhere(self):
         """Is the pointer on a window of another program?"""
@@ -260,12 +283,23 @@ class Piece:
         self.window, self.erase = window, erase
         self.units = memoryview(text.encode("utf-16-le")).cast("H").tolist()
         self.total = 2 * (erase + len(self.units))
-        self.seen = self.passed = 0  # events, and keys that reached the window
+        self.seen = self.passed = 0  # events that are through, and keys that reached the window
         self.broken = self.stopped = self.hide = False
 
     @property
     def done(self):
         return self.seen >= self.total
+
+    def through(self, number):
+        """All events before this one are through. Windows leaves the hook out when it is late, and then the window gets the key."""
+        if number > self.seen:
+            if not self.stopped:
+                self.passed += (number + 1) // 2 - (self.seen + 1) // 2  # every other event is the press of a key
+            self.seen = number
+
+    def ask(self):
+        """Finds out whether the hook was left out for the last events: a key without a meaning follows them. Its window doesn't get it."""
+        press([(UNUSED, 0, True)], THROUGH)
 
     def whole(self):
         """May it be stopped before the next key? Not in the middle of a sign that takes two."""
@@ -296,6 +330,9 @@ class Placed:
                      and ask(field, 0xC2, 1, ctypes.addressof(text))  # EM_REPLACESEL
                      and ask(field, 0xB7))  # EM_SCROLLCARET
 
+    def ask(self):
+        pass
+
     def typed(self):
         return self.erase, len(self.text)
 
@@ -306,6 +343,73 @@ def repeat_delay():
     user32.SystemParametersInfoW(0x16, 0, ctypes.byref(delay), 0)  # SPI_GETKEYBOARDDELAY: 0 to 3
     user32.SystemParametersInfoW(0x32, 24, ctypes.byref(slow), 0)  # SPI_GETFILTERKEYS, a help for people whose hands are not steady
     return max(250 * (1 + min(delay.value, 3)), sum(slow[2:5]) if slow[1] & 1 else 0)
+
+
+class Fingers:
+    """Notices a finger or a pen on the screen. In many programs, such as all browsers, it moves the cursor without a click.
+
+    That happens when the finger leaves the screen, so nothing may be written from its first touch until then. If it is on the
+    bar, the bar says so.
+    """
+
+    MOMENT = 0.35  # s, for the program to move its cursor
+    EARLY = 0.1  # s, by which the bar may hear of it before this does
+
+    def __init__(self):
+        self.window = user32.CreateWindowExW(0, "Static", None, 0, 0, 0, 0, 0, -3, None, None, None)  # HWND_MESSAGE: it only gets messages
+        self.devices = {}  # what is needed to read the reports of each
+        self.touching = self.waiting = False
+        self.began = self.latest = self.left = self.on_bar_at = 0.0
+
+    def watch(self, on=True):
+        self.touching = self.waiting = False
+        flags, window = (0x100, self.window) if on else (1, None)  # RIDEV_INPUTSINK: also while another window is in use; RIDEV_REMOVE
+        sources = (Source * 2)(Source(0x0D, 4, flags, window), Source(0x0D, 2, flags, window))  # touch screens and pens
+        if not user32.RegisterRawInputDevices(sources, 2, ctypes.sizeof(Source)):
+            print("No news of fingers:", ctypes.get_last_error(), flush=True)
+
+    def report(self, handle):
+        """A message of Windows: a finger touches the screen, moves, rests or leaves. A pen also sends them from above the screen."""
+        on, self.latest = self._on_screen(handle), time.monotonic()
+        if on != self.touching:
+            self.touching, self.waiting = on, True
+            if on:
+                self.began = self.latest
+            else:
+                self.left = self.latest
+
+    def _on_screen(self, handle):
+        size, kind = w.UINT(0), 0x10000003  # RID_INPUT
+        user32.GetRawInputData(handle, kind, None, ctypes.byref(size), 24)
+        data = ctypes.create_string_buffer(max(size.value, ctypes.sizeof(Report)))
+        if user32.GetRawInputData(handle, kind, data, ctypes.byref(size), 24) != size.value:
+            return self.touching
+        r, on = Report.from_buffer(data), self.touching
+        if r.type != 2:  # RIM_TYPEHID
+            return on
+        if r.device not in self.devices:
+            user32.GetRawInputDeviceInfoW(r.device, 0x20000005, None, ctypes.byref(size))  # RIDI_PREPARSEDDATA
+            facts = ctypes.create_string_buffer(size.value)
+            user32.GetRawInputDeviceInfoW(r.device, 0x20000005, facts, ctypes.byref(size))
+            self.devices[r.device] = facts
+        for i in range(r.count):
+            start = ctypes.sizeof(Report) + i * r.size
+            found, count = (w.USHORT * 64)(), w.ULONG(64)
+            if hid.HidP_GetUsages(0, 0x0D, 0, found, ctypes.byref(count), self.devices[r.device], data.raw[start:start + r.size],
+                                  r.size) == 0x110000:  # HIDP_STATUS_SUCCESS
+                on = 0x42 in found[:count.value]  # the tip touches the screen
+        return on
+
+    def moved_cursor(self):
+        """Asked again and again: has one now been somewhere else than on the bar?"""
+        if self.waiting:
+            now = time.monotonic()
+            if self.on_bar_at > self.began - self.EARLY:
+                self.waiting = False
+            elif now - self.latest > 1 if self.touching else now - self.left > self.MOMENT:  # the first: its end got lost
+                self.waiting = False
+                return True
+        return False
 
 
 class Keys(QObject):
@@ -329,9 +433,10 @@ class Keys(QObject):
         self.hidden = False  # was that kept from Windows?
         self.last_at = self.repeats_after = 0  # when it came last, as it repeats while it is held, and after how many ms at most
         self.count = 0  # keys and clicks of the user
+        self.presses = 0  # of the mouse, at the last look
         self.writing = False
         self.piece = None
-        self.hook = self.timer = None
+        self.hook = self.timer = self.fingers = None
         self.lifted = set()  # modifiers still under the user's fingers, although the app has let go of them
         self.work = queue.SimpleQueue()
         ready = threading.Event()
@@ -345,12 +450,18 @@ class Keys(QObject):
         message = w.MSG()
         user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 0)  # from now on it can get messages
         self.thread = kernel32.GetCurrentThreadId()
+        self.fingers = Fingers()
         ready.set()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == 0x312:  # WM_HOTKEY
                 self._begin(message.time, hidden=False)
             elif message.message == 0x113:  # WM_TIMER
                 self._look()
+            elif message.message == 0xFF:  # WM_INPUT
+                try:
+                    self.fingers.report(message.lParam)
+                except Exception as e:  # a strange device must not cost the shortcut
+                    print("A finger's report:", repr(e), flush=True)
             elif message.message == self.CALL:
                 self.work.get()()
 
@@ -377,18 +488,21 @@ class Keys(QObject):
         self.repeats_after = repeat_delay() + 150
         self.hook = user32.SetWindowsHookExW(13, self._on_key, kernel32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
         self.timer = user32.SetTimer(None, 0, self.LOOK, None)
+        self.fingers.watch()
 
     def _rest(self):
         if self.hook:
             user32.UnhookWindowsHookEx(self.hook)
             user32.KillTimer(None, self.timer)
             self.hook = self.timer = None
+            self.fingers.watch(False)
 
     def _look(self):
         if self.down_at is not None and not self.hidden and not is_down(self.keys[0]):
             self._end(kernel32.GetTickCount())
         if self.writing:
             self._clicks()
+            self.count += self.fingers.moved_cursor()
         elif self.down_at is None:
             self._rest()
 
@@ -409,9 +523,10 @@ class Keys(QObject):
 
     def _clicks(self):
         """Notices a click, which may move the cursor. The bar's own buttons are for the app."""
-        # The lowest bit: pressed since the last time. So this has to ask for all three.
-        if any([user32.GetAsyncKeyState(vk) & 0x8001 for vk in (1, 2, 4)]) and self.x.pointer_elsewhere():
+        presses = self.x.presses()
+        if presses != self.presses and self.x.pointer_elsewhere():
             self.count += 1
+        self.presses = presses
         return self.count
 
     def _hooked(self, code, message, address):
@@ -424,8 +539,8 @@ class Keys(QObject):
 
     def _keep_back(self, k, up):
         """Sees a key before its window does. Returns whether the window shouldn't get it."""
-        if k.flags & 0x10 and k.extra in (OURS, ALONE):  # from a program: this one
-            return k.extra == OURS and self._pass(up)
+        if k.flags & 0x10 and k.extra & 0xFFFFFFFF in (OURS, ALONE, THROUGH):  # from a program: this one
+            return self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
         if k.vk in MODIFIERS:
             self.lifted.discard(k.vk)
             if not up and self.piece is not None:
@@ -456,15 +571,21 @@ class Keys(QObject):
         down = lambda vk: vk in self.lifted or is_down(vk)
         return sum(bit for bit, keys in ((SHIFT, SHIFTS), (CONTROL, CONTROLS), (ALT, ALTS), (SUPER, SUPERS)) if any(map(down, keys)))
 
-    def _pass(self, up):
-        """One of the app's own keys: it only gets through as long as the user has done nothing else."""
+    def _pass(self, mark, number, up):
+        """One of the app's own keys: a text only gets through as long as the user has done nothing else."""
         p = self.piece
-        if p is None:
-            return False
+        if mark == THROUGH and p is not None:
+            p.through(p.total)
+        if mark != OURS or p is None:
+            return mark == THROUGH
+        if number < p.seen:
+            return p.hide
+        p.through(number)
         if not up:
             if not p.seen and self.x.modifiers_down():  # since the app has looked
                 p.broken = True
-            if not p.stopped and p.whole() and (p.broken or self._clicks() or user32.GetForegroundWindow() != p.window):
+            if not p.stopped and p.whole() and (p.broken or self._clicks() or self.fingers.waiting
+                                                 or user32.GetForegroundWindow() != p.window):
                 p.stopped = True
             p.hide = p.stopped
             p.passed += not p.stopped
@@ -533,6 +654,14 @@ class Keys(QObject):
     def forget(self):
         self.count = 0
 
+    def finger(self):
+        """Is there a finger on the screen that may be about to move the cursor?"""
+        return self.fingers.waiting
+
+    def on_bar(self):
+        """The bar was pressed. If that was by a finger, it doesn't move the cursor."""
+        self.fingers.on_bar_at = time.monotonic()
+
     def lift_modifiers(self):
         """Lets go of Ctrl, Shift, Alt and Windows for the user, who is holding the shortcut."""
         down = [vk for vk in MODIFIERS if is_down(vk)]
@@ -570,39 +699,68 @@ def microphone_forbidden():
     return False
 
 
+class Take:
+    """One recording."""
+
+    end_at = None  # when it should end
+
+
 class Microphone(QObject):
-    """The microphone, open only while recording. Does what Recorder does on Linux."""
+    """The microphone, open only while recording. Does what Recorder does on Linux.
+
+    Its driver may hang, and then the thread of that recording never ends. The app goes on without it, with what was heard.
+    """
 
     audio = pyqtSignal(bytes)
     stopped = pyqtSignal(str)  # with a problem, or ""
+    heard, ended = pyqtSignal(object, bytes), pyqtSignal(object, str)  # the same from the thread, with its recording
     RATE, PIECE, PIECES = 16000, 1600, 40  # a piece has 50 ms; 2 seconds of them, in case the computer is busy
+    PATIENCE = 2000  # ms, for the driver to stop
 
     def __init__(self):
         super().__init__()
-        self.running, self.end_at = False, None
+        self.take = None  # the recording that runs
+        self.heard.connect(self._heard)
+        self.ended.connect(self._ended)
+
+    @property
+    def running(self):
+        return self.take is not None
 
     def start(self):
-        self.running, self.end_at = True, None
-        threading.Thread(target=self._run, name="microphone", daemon=True).start()
+        self.take = Take()
+        threading.Thread(target=self._run, args=(self.take,), name="microphone", daemon=True).start()
 
     def stop(self):
-        self.end_at = time.monotonic() + 0.25  # a moment more, so that the last word isn't cut
+        take = self.take
+        if take is not None:
+            take.end_at = time.monotonic() + 0.25  # a moment more, so that the last word isn't cut
+            QTimer.singleShot(250 + self.PATIENCE, lambda: self._ended(take, ""))
 
     def close(self):
         """Without a word more, because the app ends."""
         self.blockSignals(True)
-        self.end_at = 0
+        if self.take is not None:
+            self.take.end_at = 0
 
-    def _run(self):
+    def _heard(self, take, data):
+        if take is self.take:
+            self.audio.emit(data)
+
+    def _ended(self, take, problem):
+        if take is self.take:
+            self.take = None
+            self.stopped.emit("" if take.end_at is not None else problem)
+
+    def _run(self, take):
         try:
-            problem = self._record()
+            problem = self._record(take)
         except Exception as e:  # whatever it was, the app has to know that nothing more will come
             print("The microphone:", repr(e), flush=True)
             problem = tr("The microphone stopped. {why}", why="").strip()
-        self.running = False
-        self.stopped.emit("" if self.end_at is not None else problem)
+        self.ended.emit(take, problem)
 
-    def _record(self):
+    def _record(self, take):
         """Records until the user stops. Returns what went wrong otherwise."""
         if microphone_forbidden():
             return tr("Windows doesn't let apps use the microphone. Allow it in the Windows settings: Privacy > Microphone.")
@@ -632,7 +790,7 @@ class Microphone(QObject):
                     return
                 if h.recorded:
                     heard = time.monotonic()
-                    self.audio.emit(ctypes.string_at(h.data, h.recorded & ~1))
+                    self.heard.emit(take, ctypes.string_at(h.data, h.recorded & ~1))
                 h.flags &= ~1
                 h.recorded = 0
                 at = (at + 1) % len(headers)
@@ -640,7 +798,7 @@ class Microphone(QObject):
                     lost = True
                     return
 
-        while self.end_at is None or time.monotonic() < self.end_at:
+        while take.end_at is None or time.monotonic() < take.end_at:
             kernel32.WaitForSingleObject(event, 50)
             read(True)
             if lost or time.monotonic() - heard > 3:  # it was pulled out

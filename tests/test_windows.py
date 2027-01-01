@@ -20,6 +20,7 @@ import winreg
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from desk_windows import (APP, HERE, MODELS, PYTHON, SCALE, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, child, click, clipboard, down,  # noqa: E402
+                          Finger, quick_tap,
                           geometry, in_use, kind, point, put, read, set_scale, start_with_fewer_rights, taken_by, tap, title, type_text, under, until, up, user32,
                           window, windows)
 
@@ -169,60 +170,76 @@ BROWSERS = {"edge": [r"Microsoft\Edge\Application\msedge.exe"], "chrome": [r"Goo
             "firefox": [r"Mozilla Firefox\firefox.exe"]}
 
 
+def program_of(name):
+    return next((p for root in ("ProgramFiles", "ProgramFiles(x86)") for file in BROWSERS[name]
+                 if os.path.exists(p := os.path.join(os.environ.get(root, "C:\\"), file))), None)
+
+
+def browse(d, name):
+    """Opens the page in a browser. Returns its window and what is in the page, always the newest."""
+    page = ["", "", "", None, 0, 0]  # the two texts, the second as HTML, where the cursor is, how many clicks and keys came
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(PAGE.encode())
+
+        def do_POST(self):
+            page[:] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    profile = os.path.join(d.home, "profile")
+    os.makedirs(profile)
+    with open(os.path.join(profile, "user.js"), "w") as f:  # no welcome over the page in Firefox
+        f.writelines(f'user_pref("{name}", {value});\n' for name, value in (
+            ("browser.preonboarding.enabled", "false"), ("browser.aboutwelcome.enabled", "false"), ("termsofuse.bypassNotification", "true"),
+            ("datareporting.policy.dataSubmissionPolicyBypassNotification", "true"), ("browser.shell.checkDefaultBrowser", "false")))
+    options = (["--no-remote", "--profile", profile] if name == "firefox" else
+               ["--no-first-run", "--no-default-browser-check", "--disable-sync", "--user-data-dir=" + profile])
+    d.start(program_of(name), *options, f"http://127.0.0.1:{server.server_port}/", env=dict(os.environ))
+    w = window(name="page:", seconds=60)
+    d.opened.append(w)
+    assert until(lambda: page[3] is not None, 30), f"the page {title(w)!r} doesn't run"
+    time.sleep(3)
+    user32.ShowWindow(w, 9)
+    until(lambda: not user32.IsZoomed(w) and not user32.IsIconic(w), 5)
+    put(w, 20, 20, 900, 640)
+    activate(w)
+    time.sleep(1)
+    return w, page
+
+
+def into_box(w, page, i):
+    """Puts the cursor into one of the page's two boxes. Returns what went wrong before."""
+    x, y, _, height = geometry(w)
+    lost = []
+    for _ in range(4):  # a slow computer shows the page before it takes clicks; a person sees that there is no cursor yet
+        click(x + 200, y + height * (0.32, 0.58)[i])
+        if until(lambda: page[3] == "ab"[i], 3):
+            break
+        lost.append(f"no cursor in box {i + 1} after a click, the page has {page[3:]}")
+    assert page[3] == "ab"[i], lost
+    time.sleep(0.5)
+    return lost
+
+
 def browser(name, style):
     def test():
-        program = next((p for root in ("ProgramFiles", "ProgramFiles(x86)") for file in BROWSERS[name]
-                        if os.path.exists(p := os.path.join(os.environ.get(root, "C:\\"), file))), None)
-        if not program:
+        if not program_of(name):
             return f"skipped: {name} isn't installed"
-        page = ["", "", "", None, 0, 0]  # the two texts, the second as HTML, where the cursor is, how many clicks and keys came
-
-        class Server(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(PAGE.encode())
-
-            def do_POST(self):
-                page[:] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                self.send_response(204)
-                self.end_headers()
-
-            def log_message(self, *_):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
         d = Desk(style)
-        profile = os.path.join(d.home, "profile")
-        os.makedirs(profile)
-        with open(os.path.join(profile, "user.js"), "w") as f:  # no welcome over the page in Firefox
-            f.writelines(f'user_pref("{name}", {value});\n' for name, value in (
-                ("browser.preonboarding.enabled", "false"), ("browser.aboutwelcome.enabled", "false"), ("termsofuse.bypassNotification", "true"),
-                ("datareporting.policy.dataSubmissionPolicyBypassNotification", "true"), ("browser.shell.checkDefaultBrowser", "false")))
-        options = (["--no-remote", "--profile", profile] if name == "firefox" else
-                   ["--no-first-run", "--no-default-browser-check", "--disable-sync", "--user-data-dir=" + profile])
-        d.start(program, *options, f"http://127.0.0.1:{server.server_port}/", env=dict(os.environ))
-        w = window(name="page:", seconds=60)
-        d.opened.append(w)
-        assert until(lambda: page[3] is not None, 30), f"the page {title(w)!r} doesn't run"
-        time.sleep(3)
-        user32.ShowWindow(w, 9)
-        until(lambda: not user32.IsZoomed(w) and not user32.IsIconic(w), 5)
-        put(w, 20, 20, 900, 640)
-        activate(w)
-        time.sleep(1)
-        x, y, _, height = geometry(w)
+        w, page = browse(d, name)
         lost = []
-        for i, (place, clips) in enumerate(((0.32, ["en.wav"]), (0.58, ["ar.wav", "en.wav"]))):
-            for _ in range(4):  # a slow computer shows the page before it takes clicks; a person sees that there is no cursor yet
-                click(x + 200, y + height * place)
-                if until(lambda: page[3] == "ab"[i], 3):
-                    break
-                lost.append(f"no cursor in box {i + 1} after a click, the page has {page[3:]}")
-            assert page[3] == "ab"[i], lost
-            time.sleep(0.5)
+        for i, clips in enumerate((["en.wav"], ["ar.wav", "en.wav"])):
+            lost += into_box(w, page, i)
             wanted = ""
             for clip in clips:
                 r = d.dictate(clip, hold=clip == "en.wav")
@@ -234,6 +251,120 @@ def browser(name, style):
         assert wanted[-2] == ".", "outside terminals sentences stay whole"
         return "; ".join(lost)
     return test
+
+
+def finger(name):
+    """A finger, or a pen, moves the cursor of a browser without a click. What was written before it stays as it is."""
+    def test():
+        if name != "notepad" and not program_of(name):
+            return f"skipped: {name} isn't installed"
+        if WINE:
+            return "skipped: Wine has no fingers"
+        d = Desk("fast", "language=en\n")
+        if name == "notepad":
+            w, text = d.notepad()
+            edit = child(w, "Edit", "RichEditD2DPT")
+            x, y, *_ = geometry(edit)
+            x, y = x + 60, y + 14
+        else:
+            w, page = browse(d, name)
+            into_box(w, page, 0)
+            text = lambda: page[0]
+            x, y, _, height = geometry(w)
+            x, y = x + 80, y + height * 0.32 - 65  # in the first line
+        report = []
+        for pen in (False, True):
+            hand, what = Finger(pen), "a pen" if pen else "a finger"
+            n = len(d.events())
+            r = d.dictate("en2.wav", during=once(text, lambda: hand.tap(x, y)), at=5)
+            events = d.events()[n:]
+            kept = next((e[2] for e in events if e[1] == "keep" and e[2]), None)
+            assert ["finger", "moved the cursor"] in [e[1:] for e in events] and kept, f"the app didn't notice {what}; it was: {events[-8:]}"
+            whole = lambda line: any(line.startswith(kept[:i]) and line.rstrip().endswith(kept[i:].rstrip()) for i in range(len(kept) + 1))
+            until(lambda: whole(text()), 3)
+            assert whole(text()), (f"text from before {what} came was changed", text(), kept)
+            report.append(f"{what} came after {len(kept)} letters" + ("" if text().startswith(kept) else ", and the rest is before them"))
+            clear(text)
+            # On the bar it changes nothing: here it ends the recording.
+            n = len(d.events())
+            r = d.dictate("en.wav", during=once(text, lambda: hand.tap(*d.place("left"))), at=4, stop=False)
+            until(lambda: text().strip() == r["text"], 3)
+            same(f"the text after {what} on the bar", text().strip(), r["text"])
+            same("messages", r["said"], [])
+            same("what it was", [e[2] for e in d.events()[n:] if e[1] == "finger"][:1], ["was on the bar"])
+            clear(text)
+        r = d.dictate("en.wav", during=once(text, lambda: hand.above(x, y, 1)), at=3)
+        until(lambda: text().strip() == r["text"], 3)
+        same("the text with a pen above the screen", (text().strip(), r["said"]), (r["text"], []))
+        same("the window in use", in_use(), w)
+        return "; ".join(report)
+    return test
+
+
+def left_out():
+    """Windows leaves out the app's hook when it is late. That mustn't end the text."""
+    os.environ["LEAVE_OUT"] = "1"
+    d = Desk("fast", "language=en\n")
+    if WINE:
+        _, text = d.notepad()
+    else:
+        d.console()
+    for clip in ("en.wav", "en2.wav"):
+        n = len(d.events())
+        r = d.dictate(clip)
+        fine(r, True)
+        if WINE:
+            until(lambda: text() == r["text"] + " ", 3)
+        same("the text", text() if WINE else d.enter(), r["text"] + " ")
+        if WINE:
+            clear(text)
+        left = [e for e in d.events()[n:] if e[1] == "left out"]
+        assert len(left) > 3, f"the hook was left out only {len(left)} times, so this has tested nothing"
+    return f"left out {len(left)} times in the last text, which was ready {r['wait']} s after stopping"
+
+
+def microphone_hangs():
+    """The driver of the microphone never comes back. What was said until then is written, and the next recording works."""
+    d = Desk("fast", "language=en\n")
+    _, text = d.notepad()
+    wanted = ""
+    for first in (["hangs"], []):
+        n = len(d.events())
+        tap(SHORTCUT)
+        d.started(n)
+        playing = d.play("en.wav", first=first)
+        playing.wait()
+        tap(SHORTCUT)
+        written = d.wait("written", n, 12)
+        assert written, f"nothing was written; the last events: {d.events()[-4:]}"
+        assert EN in written[3] and not written[2] and not d.said(n), (written, d.said(n))
+        wanted += written[3] + " "
+        until(lambda: text() == wanted, 3)
+        same("the text", text(), wanted)
+        if first:
+            assert d.wait("hangs", n, 1), "the microphone didn't hang, so this has tested nothing"
+            report = f"ready {written[0] - d.wait('stop', n)[0]:.1f} s after stopping"
+    return report
+
+
+def quick_taps():
+    """A tap on a touchpad can be too short to be seen while it happens. It closes the menus too."""
+    d = Desk("fast", "language=en\n")
+    w, text = d.notepad()
+    x, y, width, height = geometry(w)
+    menus = lambda: [m for m in windows(process=d.app.pid) if m != d.bar and geometry(m)[3] > 60]
+    for i in range(6):
+        place = d.place("language" if i % 2 else "logo")
+        quick_tap(*place, right=not i % 2)
+        assert until(menus, 3), f"no menu by tap {i + 1}"
+        time.sleep(0.4)
+        quick_tap(x + width / 2, y + height / 2)
+        assert until(lambda: not menus(), 2), f"tap {i + 1} elsewhere doesn't close the menu"
+        time.sleep(0.6)
+    same("the window in use", in_use(), w)
+    n = len(d.events())
+    d.dictate("en2.wav", during=once(text, lambda: quick_tap(x + width / 2, y + height / 2)), at=5)
+    assert [e for e in d.events()[n:] if e[1] == "keep" and e[2]], f"the app didn't notice a tap while it writes: {d.events()[-6:]}"
 
 
 def several_sentences():
@@ -1076,7 +1207,8 @@ TESTS = {
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
     "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
-    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "text-direction": text_direction,
+    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "microphone-hangs": microphone_hangs,
+    "left-out": left_out, "quick-taps": quick_taps, **{f"finger-{name}": finger(name) for name in ("notepad", *BROWSERS)}, "text-direction": text_direction,
     "lost-release": lost_release(SHORTCUT, ""), "lost-release-f9": lost_release("f9", "shortcut=F9\n"), "shortcut-taken": shortcut_taken,
     "slow-tap": slow_tap, "engine-crash": engine_crash, "busy-computer": busy_computer, "pictures": pictures,
 }

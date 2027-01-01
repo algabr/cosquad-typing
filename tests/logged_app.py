@@ -124,9 +124,9 @@ class PlayedFiles(v.Recorder):
         log("listens")
         super().start()
 
-    def _record(self):
-        place, sound, began, sent = os.environ["TEST_SOUND"], b"", time.monotonic(), 0
-        while self.end_at is None or time.monotonic() < self.end_at:
+    def _record(self, take):
+        place, sound, began, sent, hangs = os.environ["TEST_SOUND"], b"", time.monotonic(), 0, False
+        while take.end_at is None or time.monotonic() < take.end_at:
             if os.path.exists(place):
                 try:
                     with open(place, encoding="utf-8") as f:
@@ -136,13 +136,17 @@ class PlayedFiles(v.Recorder):
                     continue
                 if files == ["broken"]:
                     raise OSError("a fault that nobody has thought of")
-                for file in files:
+                hangs = files[0] == "hangs"
+                for file in files[hangs:]:
                     with wave.open(file) as f:
                         sound += f.readframes(f.getnframes())
             time.sleep(0.02)
             while (time.monotonic() - began) * 32000 > sent + self.PIECE:
-                self.audio.emit(sound[:self.PIECE].ljust(self.PIECE, b"\0"))
+                self.heard.emit(take, sound[:self.PIECE].ljust(self.PIECE, b"\0"))
                 sound, sent = sound[self.PIECE:], sent + self.PIECE
+        if hangs:  # as a driver that never comes back
+            log("hangs")
+            time.sleep(600)
         return ""
 
 
@@ -204,6 +208,31 @@ if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
         return keep_back(self, k, up)
 
     v.windows.Keys._keep_back = lose
+if v.WINDOWS and os.environ.get("LEAVE_OUT"):
+    sees, pieces = v.windows.Keys._keep_back, {}
+
+    def leave_out(self, k, up):
+        """As if Windows had left out the hook for one key of each text: its press, its end, or the very last one."""
+        p = self.piece
+        if k.flags & 0x10 and k.extra & 0xFFFFFFFF == v.windows.OURS and p is not None:
+            number, count = pieces.setdefault(id(p), [len(pieces), 0])
+            pieces[id(p)][1] += 1
+            if count == (p.total // 4 * 2, p.total // 4 * 2 + 1, p.total - 1)[number % 3]:
+                log("left out", count, p.total)
+                return False
+        return sees(self, k, up)
+
+    v.windows.Keys._keep_back = leave_out
+if v.WINDOWS and hasattr(v.windows, "Fingers"):
+    look = v.windows.Fingers.moved_cursor
+
+    def looked(self):
+        waited, moved = self.waiting, look(self)
+        if waited and not self.waiting:
+            log("finger", "moved the cursor" if moved else "was on the bar")
+        return moved
+
+    v.windows.Fingers.moved_cursor = looked
 if v.WINDOWS:
     begin = v.Panel.__init__
 
