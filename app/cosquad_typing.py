@@ -3727,6 +3727,10 @@ def main():
         os.environ["QT_QPA_PLATFORM"] = "xcb"
     QLoggingCategory.setFilterRules("qt.text.font.db*=false")  # about fonts for the languages' own names
     app = QApplication(sys.argv[:1])
+    if WINDOWS:  # its own font has no ▾, ✓ and ●. Without a hint, Windows searches all fonts for them, which takes seconds on a cold start
+        font = app.font()
+        font.setFamilies([font.family(), "Segoe UI Symbol"])
+        app.setFont(font)
     app.setStyle("Fusion")  # the same on every desktop
     if not WINDOWS:
         X11.setup()  # after Qt, which installs an X error handler of its own
