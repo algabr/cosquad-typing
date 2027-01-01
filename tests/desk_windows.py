@@ -157,20 +157,24 @@ class Holding:
     """Keys that are held down: the last one repeats, as on a real keyboard."""
 
     def __init__(self, keys):
-        self.keys, self.on = keys, True
+        self.keys, self.off = keys, threading.Event()
         down(keys)
         self.thread = threading.Thread(target=self._repeat)
         self.thread.start()
 
     def _repeat(self):
-        time.sleep(0.5)
-        while self.on:
+        pause = 0.5
+        while not self.off.wait(pause):
             send(key(self.keys.split("+")[-1]))
-            time.sleep(0.033)
+            pause = 0.033
+
+    def rest(self):
+        """The keys stay down, but don't repeat any more."""
+        self.off.set()
+        self.thread.join()
 
     def end(self):
-        self.on = False
-        self.thread.join()
+        self.rest()
         up(self.keys)
 
 
@@ -314,6 +318,32 @@ def clipboard(new=None):
 # ---------------------------------------------------------------- the app
 
 
+def start_with_fewer_rights(args, env, folder):
+    """Starts a program as Windows starts those of a usual user, although the tests run as administrator."""
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    class Label(ctypes.Structure):
+        _fields_ = [("sid", P), ("attributes", w.DWORD)]
+
+    class Start(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("a", P * 3), ("b", w.DWORD * 8), ("c", w.WORD * 2), ("d", P * 4)]
+
+    def sure(ok):
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    token, own, sid = P(), P(), P()
+    kernel32.GetCurrentProcess.restype = P
+    sure(advapi32.OpenProcessToken(P(kernel32.GetCurrentProcess()), 0x2000000, ctypes.byref(own)))  # MAXIMUM_ALLOWED
+    sure(advapi32.DuplicateTokenEx(own, 0x2000000, None, 2, 1, ctypes.byref(token)))
+    sure(advapi32.ConvertStringSidToSidW("S-1-16-8192", ctypes.byref(sid)))  # medium
+    sure(advapi32.SetTokenInformation(token, 25, ctypes.byref(Label(sid, 0x20)), ctypes.sizeof(Label) + 12))
+    start, started = Start(size=ctypes.sizeof(Start)), (P * 3)()
+    block = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in env.items()) + "\0")
+    sure(advapi32.CreateProcessWithTokenW(token, 0, None, ctypes.create_unicode_buffer(sp.list2cmdline(args)), 0x8000400, block, folder,
+                                          ctypes.byref(start), started))
+
+
 class Playing:
     def __init__(self, seconds):
         self.end = time.monotonic() + seconds
@@ -328,7 +358,7 @@ class Desk:
     def __init__(self, style="careful", conf="", start=True, languages="en,ar", have=("en-ru-uk", "ar"), source=None):
         Desk.now = self
         self.home = tempfile.mkdtemp(prefix="cosquad-typing-test-")
-        self.procs, self.app = [], None
+        self.procs, self.opened, self.app = [], [], None
         self.events_file, self.sound = os.path.join(self.home, "events"), os.path.join(self.home, "sound")
         self.env = dict(os.environ, LOCALAPPDATA=self.home, EVENTS=self.events_file, TEST_SOUND="" if REAL_MICROPHONE else self.sound,
                         PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
@@ -383,8 +413,10 @@ class Desk:
         w = until(lambda: next((x for x in windows(cls="Notepad") if x not in before), None), 30)
         assert w, "Notepad doesn't start"
         user32.MoveWindow(w, 60, 40, 640, 420, True)
+        self.opened.append(w)
         edit = until(lambda: child(w, "Edit", "RichEditD2DPT", "RICHEDIT50W"), 10)
         assert edit, "Notepad has no text field"
+        activate(w)
         self.click_in(edit)
         return w, lambda: text_of(edit)
 
@@ -498,9 +530,13 @@ class Desk:
         time.sleep(0.2)
 
     def close(self):
-        for p in reversed(self.procs):
-            if p.poll() is None:
-                sp.run(["taskkill", "/f", "/t", "/pid", str(p.pid)], capture_output=True)
+        left = [p.pid for p in reversed(self.procs) if p.poll() is None]
+        for w_ in self.opened:  # some programs only start another one, and end
+            process = w.DWORD()
+            if user32.GetWindowThreadProcessId(w_, ctypes.byref(process)) and process.value not in left:
+                left.append(process.value)
+        for pid in left:
+            sp.run(["taskkill", "/f", "/t", "/pid", str(pid)], capture_output=True)
         for name in KEYS.values():  # nothing may stay pressed for the next test
             if user32.GetAsyncKeyState(name) & 0x8000:
                 send(key(next(k for k, v in KEYS.items() if v == name), True))

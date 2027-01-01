@@ -1768,6 +1768,12 @@ def button(text, clicked, name="plain"):
     return b
 
 
+def without_focus(menu):
+    """For Windows, where Qt takes the focus to a pop-up. The cursor has to stay where the text should go, so the menu is a tool window."""
+    menu.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                        | Qt.WindowType.WindowDoesNotAcceptFocus)
+
+
 def show_below(menu, widget):
     x = widget.width() - menu.sizeHint().width() if texts.direction == Qt.LayoutDirection.RightToLeft else 0
     menu.popup(widget.mapToGlobal(QPoint(x, widget.height() + 2)))
@@ -2940,10 +2946,11 @@ class Panel(QWidget):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu, self.languages_menu = QMenu(self), QMenu(self)
         self.menu.aboutToShow.connect(self._fill_menu)
-        if WINDOWS:  # which doesn't tell a menu about clicks elsewhere, unless its app is in use
+        if WINDOWS:
             for menu in (self.menu, self.languages_menu):
-                menu.aboutToShow.connect(self.menu_timer.start)
-                menu.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus)  # the cursor stays where the text should go
+                without_focus(menu)
+                menu.triggered.connect(menu.close)
+                menu.aboutToShow.connect(self.menu_timer.start)  # nothing tells such a menu about clicks elsewhere
         self.row = QHBoxLayout()
         self.row.setSpacing(6)
         self.rest = [middle, self.language, split, self.left, self.right]
@@ -3296,7 +3303,8 @@ class Panel(QWidget):
         recent = self.menu.addMenu(tr("Copy a recent text"))
         if WINDOWS:
             for menu in (styles, recent):
-                menu.setWindowFlag(Qt.WindowType.WindowDoesNotAcceptFocus)
+                without_focus(menu)
+                menu.triggered.connect(self.menu.close)  # closes both
         recent.setEnabled(bool(self.recent))
         for text in self.recent:
             short = text if len(text) <= 50 else text[:50].rsplit(" ", 1)[0] + "…"

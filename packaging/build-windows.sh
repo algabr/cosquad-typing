@@ -36,6 +36,9 @@ mv "$runtime/LICENSE.txt" "$root/licenses/Python.txt"
 printf 'python314.zip\n.\n..\\app\n' > "$runtime/python314._pth"
 unzip -q "$parts"/pyqt6-*.whl PyQt6/__init__.py PyQt6/Qt{Core,Gui,Network,Widgets}.pyd -d "$runtime"
 unzip -q "$parts"/pyqt6_sip-*.whl 'PyQt6/sip*.pyd' -d "$runtime"
+unzip -qp "$parts"/pyqt6-*.whl '*.dist-info/licenses/LICENSE' > "$root/licenses/PyQt6.txt"
+unzip -qp "$parts"/pyqt6_sip-*.whl '*.dist-info/licenses/LICENSE' > "$root/licenses/PyQt6-sip.txt"
+unzip -qp "$parts"/pyqt6_qt6-*.whl '*.dist-info/LICENSE' > "$root/licenses/Qt.txt"
 unzip -q "$parts"/pyqt6_qt6-*.whl PyQt6/Qt6/bin/Qt6{Core,Gui,Network,Widgets}.dll 'PyQt6/Qt6/bin/[mv][sc]*140*.dll' \
     PyQt6/Qt6/plugins/platforms/qwindows.dll PyQt6/Qt6/plugins/tls/qschannelbackend.dll -d "$runtime"
 

@@ -75,6 +75,16 @@ jobs:
           Expand-Archive C:\test\python.zip C:\test\python
           Copy-Item C:\test\python\python.exe C:\test\app\runtime
           if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1280 -Height 1024 -Force }
+      - name: End the first setup of Windows 11, which lies over all windows
+        if: matrix.on == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE | New-ItemProperty -Force -Name DisablePrivacyExperience -Value 1 -PropertyType DWord | Out-Null
+          Get-Process | Where-Object MainWindowTitle | Format-Table -AutoSize Id, Name, MainWindowTitle
+          Stop-Process -Force -ErrorAction SilentlyContinue -Name WWAHost, UserOOBEBroker, CloudExperienceHostBroker, SystemSettings
+          Start-Sleep 3
+          Get-Process | Where-Object MainWindowTitle | Format-Table -AutoSize Id, Name, MainWindowTitle
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
       - name: A virtual sound card, whose microphone hears what the computer plays
         if: matrix.microphone == 'real'
         shell: pwsh

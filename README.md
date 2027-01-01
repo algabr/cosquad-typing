@@ -8,11 +8,12 @@ and the microphone is open only while you record or test it.
 
 [Get this video with sound](../../raw/main/docs/cosquad-typing.mp4) (53 seconds, 1 MB)
 
-**[Download](../../releases/latest)** for Debian, Ubuntu, Linux Mint and Kali. How to install it: [below](#install-update-and-remove).
+**[Download](../../releases/latest)** for Windows 10 and 11, and for Debian, Ubuntu, Linux Mint and Kali. How to install it:
+[below](#install-update-and-remove).
 
 ## Use
 
-1. Start **Cosquad Typing** from the applications menu. The first time, a window helps you to choose your language, test the
+1. Start **Cosquad Typing** from the applications menu or the Start menu. The first time, a window helps you to choose your language, test the
    microphone and say a first sentence. Then a small bar stays on top of the other windows.
 2. Click where the text should go.
 3. **Hold Ctrl+Shift+Space while you speak**, and let go to finish. Or tap it to start and tap it again to finish. A click
@@ -65,7 +66,7 @@ texts**.
 - **Shortcut:** click **Change** and press the new keys.
 - **Recent texts** has the last 10, to copy again; they are forgotten when you quit.
 - **The bar's shape** (page General): the whole bar, only the round **logo** that opens when you point at it, or nothing
-  until you record. The icon in your panel shows or hides the bar.
+  until you record. The icon in your panel (on Windows: next to the clock) shows or hides the bar.
 - **Colours:** dark, light, or automatic, like your desktop.
 - **Language of the app:** its pages and messages are in English, Arabic, Chinese or Spanish. Automatic follows your system.
 - **Nothing is heard?** The bars next to the time move when the microphone hears something. In VMware, check that the sound card is
@@ -73,6 +74,17 @@ texts**.
 - A recording stops by itself after 10 minutes.
 
 Check numbers, times and names before you send: they are the most common mistakes.
+
+### On Windows
+
+Everything above is the same. A few things are good to know:
+
+- The text is typed as keys, so what you have in the clipboard stays there.
+- While you dictate, the app watches the keyboard to notice your own typing. It doesn't save or send any of it, and stops when the
+  text is written.
+- Windows lets no app write into a program that **runs as administrator**. The app tells you and copies the text instead.
+- **Windows doesn't let it use the microphone?** Allow it in the Windows settings: Privacy > Microphone > "Let desktop apps access
+  your microphone".
 
 ### On Wayland
 
@@ -92,6 +104,20 @@ your keys and windows, so a few things are different:
 - Tested with GNOME 51, KDE (KWin 6.7), Sway 1.12 and labwc 0.20. The lines for Hyprland, niri and river are untested.
 
 ## Install, update and remove
+
+### Windows
+
+Download the file that ends in `_windows.exe` from the [newest release](../../releases/latest) and open it. It installs the app for
+you alone and asks for no administrator password. It is for Windows 10 and 11, 64-bit.
+
+Windows may show a blue window, **"Windows protected your PC"**, because the app isn't signed yet. Click **More info**, then **Run
+anyway**. To be sure that you have the right file, compare its SHA-256 with the one on the release page:
+`Get-FileHash <file>` in PowerShell.
+
+To update, open the installer of the new version: it ends the running app by itself. To remove the app, use the list of apps in the
+Windows settings. Your languages, words and settings are in `%LOCALAPPDATA%\Cosquad Typing`.
+
+### Linux
 
 Download the `.deb` file from the [newest release](../../releases/latest), open a terminal in the folder where it is, and install it:
 
@@ -116,14 +142,20 @@ models (6 MB) and makes the package:
 
 After that, `python3 app/cosquad_typing.py` starts the app without installing it.
 
+The Windows installer is built on Linux too. It needs `mingw-w64`, `nsis`, `unzip` and the Rust target `x86_64-pc-windows-gnu`:
+
+    packaging/build-windows.sh
+
 - `engine/`: the recognizer, a Rust program built on [tinyasr](https://github.com/dkaraush/tinyasr). An unchanged copy of it is in
   `engine/tinyasr`
 - `app/`: the bar, shortcut, microphone and writing (Python, PyQt6)
 - `packaging/update-packs.py`: looks up the newest language files and writes their sizes and checksums to `app/languages.py`
 - `app/wayland.py`: the clipboard, the paste keys and the shortcut on Wayland desktops
+- `app/windows.py`: the shortcut, the writing, the microphone and the start at login on Windows
 - `app/texts.py`: the translations of the app's own texts. A new language is a new column there
 - `tests/`: `test_text.py` checks the text rules, `test_texts.py` the translations, `test_languages.py` the downloads.
   `test_desktop.py` tries the app on invisible X11 desktops, and `test_wayland.py` on the Wayland desktops that are installed.
+  `test_windows.py` tries the installed app on Windows; GitHub runs it on Windows 11 and Windows Server (`.github/workflows`).
   They need unpacked language files (`ar.tzf`, `en-ru-uk.tzf` and so on) in the folder that `MODELS` names. The clips are from
   [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0)
 

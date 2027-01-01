@@ -19,7 +19,7 @@ import winreg
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from desk_windows import (APP, HERE, MODELS, PYTHON, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, geometry,  # noqa: E402
-                          in_use, point, tap, title, type_text, until, up, user32, window, windows)
+                          in_use, point, start_with_fewer_rights, tap, title, type_text, until, up, user32, window, windows)
 
 EN = "changes color depending on how"
 
@@ -156,10 +156,15 @@ def browser(name, style):
         d = Desk(style)
         profile = os.path.join(d.home, "profile")
         os.makedirs(profile)
+        with open(os.path.join(profile, "user.js"), "w") as f:  # no welcome over the page in Firefox
+            f.writelines(f'user_pref("{name}", {value});\n' for name, value in (
+                ("browser.preonboarding.enabled", "false"), ("browser.aboutwelcome.enabled", "false"), ("termsofuse.bypassNotification", "true"),
+                ("datareporting.policy.dataSubmissionPolicyBypassNotification", "true"), ("browser.shell.checkDefaultBrowser", "false")))
         options = (["--no-remote", "--profile", profile] if name == "firefox" else
                    ["--no-first-run", "--no-default-browser-check", "--disable-sync", "--user-data-dir=" + profile])
         d.start(program, *options, f"http://127.0.0.1:{server.server_port}/", env=dict(os.environ))
         w = window(name="page:", seconds=60)
+        d.opened.append(w)
         time.sleep(3)
         user32.ShowWindow(w, 9)
         user32.MoveWindow(w, 20, 20, 900, 640, True)
@@ -197,10 +202,10 @@ def several_sentences():
 def typing_and_clicking():
     d = Desk("fast", "language=en\n")
     w, text = d.notepad()
-    r = d.dictate("en2.wav", during=lambda: type_text("zz"), at=5)
-    line = until(text, 3)
-    same("typed text", line.count("zz"), 1)
-    before, after = line.split("zz")
+    r = d.dictate("en2.wav", during=lambda: type_text("z"), at=5)
+    line = text()
+    same("typed text", line.count("z"), 1)
+    before, after = line.split("z")
     assert before and after.strip() and r["text"].endswith(after.strip()[-20:]), line
     tap("ctrl+a", "backspace")
     x, y, width, height = geometry(w)
@@ -247,8 +252,7 @@ def finger_by_finger():
         keys = Holding(SHORTCUT)
         d.wait("start", n, 5)
         d.play("en.wav").wait()
-        keys.on = False
-        keys.thread.join()
+        keys.rest()
         for name in (first, *(k for k in SHORTCUT.split("+") if k != first)):
             up(name)
             time.sleep(0.15)
@@ -309,7 +313,7 @@ def bar_buttons():
     assert menu, "no menu"
     same("the window in use with the menu", in_use(), w)
     x, y, width, height = geometry(menu)
-    click(x + width / 2, y + 88)  # automatic, English, Arabic
+    click(x + width / 2, y + 70)  # automatic, English, Arabic
     d.saved("language=ar")
     same("the window in use after the menu", in_use(), w)
     d.button("language")
@@ -326,6 +330,25 @@ def bar_buttons():
     same("by the logo", text(), written[3] + " ")
     same("the window in use", in_use(), w)
     same("the bar's place", geometry(d.bar), place)
+    point(place[0] + 90, place[1] + 20)
+    button(8)  # the right one
+    button(16)
+    time.sleep(0.4)
+    menus = lambda: [m for m in windows(process=d.app.pid) if m != d.bar and geometry(m)[3] > 60]
+    menu = (menus() or [0])[0]
+    assert menu, "no menu by the right button"
+    same("the window in use with the app's menu", in_use(), w)
+    x, y, *_ = geometry(menu)
+    click(x + 40, y + 20)  # Writing style
+    time.sleep(0.5)
+    inner = next((m for m in menus() if m != menu), None)
+    assert inner, "no menu in the menu"
+    same("the window in use with the inner menu", in_use(), w)
+    x, y, width, height = geometry(inner)
+    click(x + width / 2, y + height * 5 / 6)
+    d.saved("style=end")
+    assert until(lambda: not menus(), 2), "the menus stay open"
+    same("the window in use after the menus", in_use(), w)
     point(place[0] + 90, place[1] + 20)
     button(2)
     for i in range(1, 9):
@@ -363,16 +386,8 @@ def stop_while_deleting():
 def administrator():
     """A window with more rights than the app: Windows lets no key through, and the user has to know."""
     d = Desk("fast", "language=en\n", start=False)
-    script = os.path.join(d.home, "start.cmd")
-    with open(script, "w") as f:
-        f.write("@echo off\n" + "".join(f'set "{k}={d.env[k]}"\n' for k in ("LOCALAPPDATA", "EVENTS", "TEST_SOUND"))
-                + f'start "" /b "{PYTHON}" -B "{HERE}\\logged_app.py" "{APP}\\app" > "{d.home}\\app.log" 2>&1\n')
-    sp.run(["icacls", d.home, "/grant", "*S-1-1-0:(OI)(CI)F", "/t"], capture_output=True)
-    sp.run(["icacls", d.home, "/setintegritylevel", "(OI)(CI)M", "/t"], capture_output=True)
-    sp.run(["runas", "/trustlevel:0x20000", f'cmd /c "{script}"'], capture_output=True, text=True)
-    if not d.wait("ready", seconds=30):
-        with open(os.path.join(d.home, "app.log")) as f:
-            raise AssertionError("the app doesn't start with fewer rights: " + f.read()[-600:])
+    start_with_fewer_rights([PYTHON, "-B", os.path.join(HERE, "logged_app.py"), os.path.join(APP, "app")], d.env, d.home)
+    assert d.wait("ready", seconds=30), "the app doesn't start with fewer rights"
     try:
         _, text = d.notepad()
         r = d.dictate("en.wav")
@@ -662,8 +677,9 @@ def microphone():
         time.sleep(2)
         tap(SHORTCUT)
         assert d.wait("written"), d.events()
-    else:
-        assert "No microphone" in (d.wait("gave up") or "  ?")[2], d.events()
+    else:  # on some of GitHub's computers apps may not even ask for one
+        why = (d.wait("gave up") or "  ?")[2]
+        assert "No microphone" in why or "Privacy" in why, d.events()
     before = None
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, place) as k:
         try:
