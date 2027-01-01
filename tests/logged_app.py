@@ -1,4 +1,5 @@
 """Runs the app and writes what it does to ~/events. Arguments: the folder of cosquad_typing.py, then the app's own."""
+import collections
 import gc
 import json
 import os
@@ -40,6 +41,24 @@ class Clicks(v.QObject):
         return False
 
 
+LAST = collections.deque(maxlen=400)  # the newest messages of Windows
+
+
+def timed(what, name):
+    def wrapped(*args):
+        began, worked = time.monotonic(), time.thread_time()
+        result = what(*args)
+        took = time.monotonic() - began
+        if took > 0.3:
+            times = [began, *(at for at, *_ in LAST if at > began), time.monotonic()]
+            gap, at = max((b - a, a) for a, b in zip(times, times[1:]))
+            near = [f"{t - began:.2f} {n} {h} {l}" for t, n, h, l in LAST if at - 0.3 <= t <= at + gap + 0.05]
+            log("slow", name, round(took, 2), "worked", round(time.thread_time() - worked, 2), "pause", round(gap, 2), "at", round(at - began, 2),
+                near[:14], near[-6:])
+        return result
+    return wrapped
+
+
 if v.WINDOWS:
     from PyQt6.QtCore import QAbstractNativeEventFilter
 
@@ -50,6 +69,7 @@ if v.WINDOWS:
 
         def nativeEventFilter(self, kind, message):
             m = v.windows.w.MSG.from_address(int(message))
+            LAST.append((time.monotonic(), hex(m.message), m.hWnd, m.lParam))
             if m.message in self.NAMES:
                 log("windows says", self.NAMES[m.message], m.hWnd, m.pt.x, m.pt.y)
             return False, 0
@@ -186,6 +206,9 @@ if v.WINDOWS:
         begin(self, *args, **more)
         self.front = Front(self)
         self.beats = Beats(self)
+        for i, widget in enumerate([*self.rest, self.notice]):
+            widget.setVisible = timed(widget.setVisible, f"show {i} {type(widget).__name__}")
+        self.move, self._place = timed(self.move, "move"), timed(self._place, "place")
 
     v.Panel.__init__ = watched
 if os.environ.get("TEST_SOUND"):

@@ -990,6 +990,8 @@ def single(name):
         d = Desk.now
         if d is not None:
             for e in d.events():
+                if e[1] == "slow":
+                    print("    slow:", *e[2:])
                 if e[1] == "stuck":
                     print(f"    the app didn't answer for {e[2]} s, {e[0] - d.events()[0][0]:.1f} s after its start: {e[3]}")
             if failed:
