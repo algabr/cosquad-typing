@@ -12,79 +12,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
-        with:
-          path: |
-            build/windows/parts
-            engine/target/x86_64-pc-windows-gnu
-            models
-          key: build-${{ hashFiles('engine/**/*.rs', 'engine/Cargo.lock', 'packaging/*.sh') }}
-      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64 nsis unzip
-        timeout-minutes: 5
-      - run: rustup target add x86_64-pc-windows-gnu
-      - run: packaging/build-windows.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installer
-          path: "*.exe"
-
-  test:
-    needs: build
+  video:
     strategy:
       fail-fast: false
       matrix:
-        on: [windows-2022, windows-2025, windows-11-arm]
-        part: [0, 1, 2, 3]
-        microphone: [played]
-        include:
-          - {on: windows-2025, part: 0, microphone: real}
-          - {on: windows-2022, part: 1, microphone: again}
-          - {on: windows-2022, part: 2, microphone: again}
-          - {on: windows-2025, part: 1, microphone: again}
-          - {on: windows-2025, part: 2, microphone: again}
-          - {on: windows-11-arm, part: 1, microphone: again}
-          - {on: windows-11-arm, part: 2, microphone: again}
-          - {on: windows-2022, part: 0, microphone: large}
-          - {on: windows-2025, part: 0, microphone: large}
-    name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
+        on: [windows-11-arm, windows-2025]
+    name: video on ${{ matrix.on }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 40
+    timeout-minutes: 15
     env:
       MODELS: C:\models
       APP: C:\test\app
       APP_PYTHON: C:\test\app\runtime\python.exe
-      PICTURES: C:\pictures
-      MICROPHONE: ${{ matrix.microphone }}
+      VIDEO: C:\video
       PYTHONUTF8: 1
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: installer
-          path: C:\installer
       - uses: actions/cache@v6
         with:
           path: C:\models
           key: languages-1
           enableCrossOsArchive: true
-      - name: Languages, a copy of the app and Python for the tests
+      - name: The published app, its languages, and a program that records the screen
         shell: pwsh
         run: |
           python tests\test_windows.py --get
-          $setup = (Get-Item C:\installer\*.exe).FullName
-          "INSTALLER=$setup" >> $env:GITHUB_ENV
-          Start-Process -Wait $setup /S
-          New-Item -ItemType Directory C:\test | Out-Null
+          New-Item -ItemType Directory C:\test, C:\video | Out-Null
+          Invoke-WebRequest https://github.com/algabr/cosquad-typing/releases/download/v0.10.0/cosquad-typing_0.10.0_windows.exe -OutFile C:\test\setup.exe
+          if ((Get-FileHash C:\test\setup.exe).Hash -ne "4f1cf14fbf829020eeca855b751b5630718cf5695e8cbac1b9a1d9990f8cb4ce") { throw "wrong checksum" }
+          Start-Process -Wait C:\test\setup.exe /S
           Copy-Item -Recurse "$env:LOCALAPPDATA\Programs\Cosquad Typing" C:\test\app
           Invoke-WebRequest https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip -OutFile C:\test\python.zip
           if ((Get-FileHash C:\test\python.zip).Hash -ne "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159") { throw "wrong checksum" }
           Expand-Archive C:\test\python.zip C:\test\python
           Copy-Item C:\test\python\python.exe C:\test\app\runtime
-          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1280 -Height 1024 -Force }
+          $kind = if ("${{ matrix.on }}" -eq "windows-11-arm") { "winarm64" } else { "win64" }
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-$kind-gpl.zip" -OutFile C:\test\ffmpeg.zip
+          Expand-Archive C:\test\ffmpeg.zip C:\test\ffmpeg
+          "FFMPEG=$((Get-ChildItem -Recurse C:\test\ffmpeg -Filter ffmpeg.exe)[0].FullName)" >> $env:GITHUB_ENV
       - name: End the first setup of Windows 11, which lies over all windows
         if: matrix.on == 'windows-11-arm'
         shell: pwsh
@@ -101,41 +66,29 @@ jobs:
           Get-Service WpnUserService*, WpnService | Stop-Service -Force -ErrorAction Continue  # it shows the messages in the corner
           Stop-Process -Force -ErrorAction SilentlyContinue -Name msedge, wsl
           exit 0  # also if none of them was running
-      - name: A virtual sound card, whose microphone hears what the computer plays
-        if: matrix.microphone == 'real'
+      - name: A tidy, dark desktop
         shell: pwsh
         run: |
-          git init -q C:\sound; cd C:\sound
-          git fetch -q --depth 1 https://github.com/LABSN/sound-ci-helpers 55846af113d30a2e6aa99be178b41a59ea92c759
-          git checkout -q FETCH_HEAD
-          .\windows\setup_sound.ps1
-      - name: Tests
-        if: matrix.microphone == 'played'
+          $c = "HKCU:\Software\Microsoft\Windows\CurrentVersion"
+          Set-ItemProperty $c\Themes\Personalize AppsUseLightTheme 0 -Type DWord
+          Set-ItemProperty $c\Themes\Personalize SystemUsesLightTheme 0 -Type DWord
+          Set-ItemProperty $c\Search SearchboxTaskbarMode 0 -Type DWord
+          Set-ItemProperty $c\Explorer\Advanced ShowTaskViewButton 0 -Type DWord
+          New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Dsh | New-ItemProperty -Force -Name AllowNewsAndInterests -Value 0 -PropertyType DWord | Out-Null
+          New-Item -Force HKCU:\Software\Microsoft\Notepad | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Notepad fWrap 1 -Type DWord
+          Set-ItemProperty HKCU:\Software\Microsoft\Notepad iPointSize 200 -Type DWord
+          python -B video\record.py --screen
+          Stop-Process -Force -ErrorAction SilentlyContinue -Name explorer
+          Start-Sleep 5
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 4 }
+          exit 0
+      - name: Record
         shell: pwsh
-        run: python -B tests\test_windows.py
-        env:
-          PART: ${{ matrix.part }}/4
-      - name: Tests of faults that were rare, again and again
-        if: matrix.microphone == 'again'
-        shell: pwsh
-        run: |
-          $first = @{"1" = "app-language"; "2" = "languages"}["${{ matrix.part }}"]  # slow only on a computer that hasn't shown these letters yet
-          python -B tests\test_windows.py (@($first) + @("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome") * 2)
-      - name: Tests with everything shown at 150 %, as on many laptops
-        if: matrix.microphone == 'large'
-        shell: pwsh
-        run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          python -B tests\test_windows.py --scale 150
-          if ($LASTEXITCODE) { exit 1 }
-          python -B tests\test_windows.py bar-buttons small-shape settings welcome languages my-words notepad-fast changing-windows typing-and-clicking pictures
-      - name: Tests with the microphone
-        if: matrix.microphone == 'real'
-        shell: pwsh
-        run: python -B tests\test_windows.py notepad-careful notepad-fast notepad-end microphone console-fast
+        run: python -B video\record.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures-${{ matrix.on }}-${{ matrix.microphone }}-${{ matrix.part }}
-          path: C:\pictures
+          name: video-${{ matrix.on }}
+          path: C:\video
           if-no-files-found: ignore
