@@ -1630,7 +1630,7 @@ class Logo(QAbstractButton):
     Dragging it moves the bar, since in the small shape there is nothing else to take hold of.
     """
 
-    dragged = pyqtSignal()
+    dragged = pyqtSignal(QPoint, QPoint)  # where it was pressed, in the logo, and where the pointer is now
     SIZE = 38
 
     def __init__(self):
@@ -1696,9 +1696,9 @@ class Logo(QAbstractButton):
 
     def mouseMoveEvent(self, e):
         if self.start is not None and (e.position().toPoint() - self.start).manhattanLength() >= QApplication.startDragDistance():
-            self.start = None
+            start, self.start = self.start, None
             self.setDown(False)  # no click
-            self.dragged.emit()
+            self.dragged.emit(start, e.globalPosition().toPoint())
             return
         super().mouseMoveEvent(e)
 
@@ -2925,7 +2925,7 @@ class Panel(QWidget):
         self.notice.hide()
         self.logo = Logo()
         self.logo.clicked.connect(self.toggle)
-        self.logo.dragged.connect(self._drag)
+        self.logo.dragged.connect(lambda start, now: self._drag(self.logo.mapTo(self, start), now))
         self.status = QLabel(tr("Loading…"), objectName="status")
         self.status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)  # by the logo, in Arabic too
         self.wave = Wave()
@@ -3109,10 +3109,12 @@ class Panel(QWidget):
             if self.shape == "mini":
                 self._fit()
 
-    def _drag(self):
+    def _drag(self, grip, now):
+        """The user pressed at `grip` in the bar, and the pointer is at `now`. On a slow computer it may be further already, or let go."""
         self.dragging = True
         if self.follows:  # a Wayland desktop doesn't manage the bar, and Windows would take the focus to it
-            self.grip = QCursor.pos() - self.pos()
+            self.grip = grip
+            self.move(now - grip)
             self.drag_timer.start()
         else:
             self.windowHandle().startSystemMove()
@@ -3127,7 +3129,7 @@ class Panel(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
-            self._drag()
+            self._drag(e.position().toPoint(), e.globalPosition().toPoint())
 
     def moveEvent(self, e):
         if self.dragging:

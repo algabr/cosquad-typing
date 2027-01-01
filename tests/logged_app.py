@@ -39,7 +39,25 @@ class Clicks(v.QObject):
         return False
 
 
+if v.WINDOWS:
+    from PyQt6.QtCore import QAbstractNativeEventFilter
+
+    class Presses(QAbstractNativeEventFilter):
+        """Logs the presses as Windows tells them, before Qt makes something of them."""
+
+        NAMES = {0x201: "down", 0x202: "up", 0x203: "double", 0xA1: "down outside", 0x21: "activate?", 0x215: "capture lost"}
+
+        def nativeEventFilter(self, kind, message):
+            m = v.windows.w.MSG.from_address(int(message))
+            if m.message in self.NAMES:
+                log("windows says", self.NAMES[m.message], m.hWnd, m.pt.x, m.pt.y)
+            return False, 0
+
+
 def ready(panel):
+    if v.WINDOWS and not hasattr(panel, "presses"):
+        panel.presses = Presses()
+        v.QApplication.instance().installNativeEventFilter(panel.presses)
     if not hasattr(panel, "clicks"):
         panel.clicks = Clicks()
         v.QApplication.instance().installEventFilter(panel.clicks)
