@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import shutil
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -62,6 +63,17 @@ try:
     user32.SetProcessDpiAwarenessContext(P(-4))
 except AttributeError:
     pass
+
+
+def scale():
+    """How much larger than usual Windows shows everything."""
+    x, y = w.UINT(96), w.UINT(96)
+    user32.MonitorFromPoint.restype = P
+    ctypes.WinDLL("shcore").GetDpiForMonitor(P(user32.MonitorFromPoint(w.POINT(0, 0), 1)), 0, ctypes.byref(x), ctypes.byref(y))
+    return x.value / 96
+
+
+SCALE = scale()  # all places and sizes in the tests are without it
 
 
 def until(what, seconds=20.0):
@@ -189,7 +201,7 @@ def type_text(text, pause=0.02):
 
 
 def point(x, y):
-    user32.SetCursorPos(int(x), int(y))
+    user32.SetCursorPos(round(x * SCALE), round(y * SCALE))
     time.sleep(0.05)
 
 
@@ -250,7 +262,31 @@ def window(seconds=30, **what):
 def geometry(window):
     r = w.RECT()
     user32.GetWindowRect(window, ctypes.byref(r))
-    return [r.left, r.top, r.right - r.left, r.bottom - r.top]
+    return [round(n / SCALE) for n in (r.left, r.top, r.right - r.left, r.bottom - r.top)]
+
+
+def put(window, *place):
+    """Moves a window, and gives it a size."""
+    user32.MoveWindow(window, *(round(n * SCALE) for n in place), True)
+
+
+def set_scale(percent):
+    """Shows everything larger from now on, as the Windows settings do. Windows itself has no documented way for programs."""
+    paths, modes = w.UINT(), w.UINT()
+    assert user32.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes)) == 0  # QDC_ONLY_ACTIVE_PATHS
+    path, mode = (ctypes.c_ubyte * (72 * paths.value))(), (ctypes.c_ubyte * (64 * modes.value))()
+    assert user32.QueryDisplayConfig(2, ctypes.byref(paths), path, ctypes.byref(modes), mode, None) == 0
+    screen = bytes(path[:12])  # the adapter and the number of the first screen
+    steps = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
+    ask = (ctypes.c_int * 8).from_buffer_copy(struct.pack("<iI", -3, 32) + screen + bytes(12))
+    answer = user32.DisplayConfigGetDeviceInfo(ask)
+    least, now, most = ask[5:8]
+    print("scale: answer", answer, "from", least, "to", most, "now", now, flush=True)
+    wanted = (ctypes.c_int * 6).from_buffer_copy(struct.pack("<iI", -4, 24) + screen + struct.pack("<i", steps.index(percent) + least))
+    print("scale: set", user32.DisplayConfigSetDeviceInfo(wanted), flush=True)
+    time.sleep(3)
+    print("scale: now", scale(), flush=True)
+    assert scale() == percent / 100
 
 
 def in_use():
@@ -414,7 +450,7 @@ class Desk:
         self.start("notepad.exe")
         w = until(lambda: next((x for x in windows(cls="Notepad") if x not in before), None), 30)
         assert w, "Notepad doesn't start"
-        user32.MoveWindow(w, 60, 40, 640, 420, True)
+        put(w, 60, 40, 640, 420)
         self.opened.append(w)
         edit = until(lambda: child(w, "Edit", "RichEditD2DPT", "RICHEDIT50W"), 10)
         assert edit, "Notepad has no text field"
@@ -441,7 +477,8 @@ class Desk:
         w = until(lambda: next((x for x in windows(cls=cls) if x not in before), None), 20)
         assert w, f"no console; there are {[(title(x), kind(x)) for x in windows()]}"
         time.sleep(1)
-        user32.MoveWindow(w, 60, 40, 700, 400, True)
+        put(w, 60, 40, 700, 400)
+        activate(w)
         self.click_in(w)
         tap("escape")  # a click may have begun a selection
         return w

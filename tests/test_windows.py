@@ -19,7 +19,7 @@ import winreg
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from desk_windows import (APP, HERE, MODELS, PYTHON, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, down,  # noqa: E402
-                          geometry, in_use, kind, point, start_with_fewer_rights, tap, title, type_text, until, up, user32,
+                          geometry, in_use, kind, point, put, set_scale, start_with_fewer_rights, tap, title, type_text, until, up, user32,
                           window, windows)
 
 EN = "changes color depending on how"
@@ -79,7 +79,7 @@ def powershell():
             f"Import-Module PSReadLine; Set-PSReadLineOption -HistorySavePath '{history}'", creationflags=0x10)
     w = until(lambda: next((x for x in windows(cls="ConsoleWindowClass") if x not in before), None), 20)
     time.sleep(5)
-    user32.MoveWindow(w, 40, 40, 800, 400, True)
+    put(w, 40, 40, 800, 400)
     d.click_in(w)
     tap("escape")
     for hold in (True, False):
@@ -172,7 +172,7 @@ def browser(name, style):
         d.opened.append(w)
         time.sleep(3)
         user32.ShowWindow(w, 9)
-        user32.MoveWindow(w, 20, 20, 900, 640, True)
+        put(w, 20, 20, 900, 640)
         activate(w)
         time.sleep(1)
         x, y, _, height = geometry(w)
@@ -290,7 +290,7 @@ def changing_windows():
     first, text = d.notepad()
     d.console()
     second = in_use()
-    user32.MoveWindow(second, 720, 300, 540, 300, True)
+    put(second, 720, 300, 540, 300)
     activate(first)
     r = d.dictate("en.wav", during=lambda: d.click_in(second), at=3)
     assert "changed windows" in r["problem"], r
@@ -596,6 +596,7 @@ def welcome():
     tap("tab", "space")
     d.saved("languages=en")
     time.sleep(0.5)
+    put(w, 20, 20, *geometry(w)[2:])  # not under Windows' own messages in the corner, which take clicks
     x, y, width, height = geometry(w)
 
     def forward(step):
@@ -840,7 +841,7 @@ def pictures():
         d = Desk("careful", f"colours={colours}\n")
         d.button("left")
         s = window(name=SETTINGS, process=d.app.pid)
-        user32.MoveWindow(s, 60, 20, *geometry(s)[2:], True)
+        put(s, 60, 20, *geometry(s)[2:])
         time.sleep(0.6)
         tap("tab", "shift+tab")
         for page in range(5):
@@ -929,6 +930,8 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if sys.argv[1:] == ["--get"]:
         return get_languages()
+    if sys.argv[1:2] == ["--scale"]:
+        return set_scale(int(sys.argv[2]))
     if sys.argv[1:2] == ["--one"]:
         return single(sys.argv[2])
     names = sys.argv[1:] or list(TESTS)

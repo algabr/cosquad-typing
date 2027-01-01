@@ -67,6 +67,8 @@ for dll, name, result, args in [
     (user32, "GetWindowThreadProcessId", w.DWORD, [P, ctypes.POINTER(w.DWORD)]),
     (user32, "GetClassNameW", ctypes.c_int, [P, w.LPWSTR, ctypes.c_int]),
     (user32, "GetAsyncKeyState", ctypes.c_short, [ctypes.c_int]),
+    (user32, "GetGUIThreadInfo", w.BOOL, [w.DWORD, P]),
+    (user32, "SendMessageTimeoutW", LONG_PTR, [P, w.UINT, P, P, w.UINT, w.UINT, P]),
     (user32, "GetCursorPos", w.BOOL, [ctypes.POINTER(Point)]),
     (user32, "WindowFromPoint", P, [Point]),
     (user32, "MapVirtualKeyW", w.UINT, [w.UINT, w.UINT]),
