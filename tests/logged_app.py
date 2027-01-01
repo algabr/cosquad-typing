@@ -53,6 +53,7 @@ note(v.Panel, "say", lambda p, text, *_: ["say", text])
 note(v.Panel, "_partial", lambda p, text, fixed, lang: ["heard", text[-40:], len(text), fixed, lang])
 note(v.Panel, "_written", lambda p, problem: ["written", problem, p.recent[0] if p.recent else ""])
 note(v.Panel, "_give_up", lambda p, why: ["gave up", why])
+note(v.Welcome, "show_step", lambda w, step: ["step", step, w.isActiveWindow()])
 note(v.Writer, "_change", lambda w, erase, insert, _: ["change", erase, insert])
 note(v.Writer, "_keep", lambda w: ["keep", w.written])
 if hasattr(v, "Typist"):

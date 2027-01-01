@@ -86,7 +86,9 @@ jobs:
           Start-Sleep 3
           Get-Process | Where-Object MainWindowTitle | Format-Table -AutoSize Id, Name, MainWindowTitle
           if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
-          Start-Sleep 45  # until nothing opens by itself any more
+          # Later, WSL would ask in a window of its own to be updated, and Firefox to be pinned.
+          New-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe" | New-ItemProperty -Name Debugger -Value C:\Windows\System32\systray.exe | Out-Null
+          New-Item -Force HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications | New-ItemProperty -Force -Name ToastEnabled -Value 0 -PropertyType DWord | Out-Null
           Stop-Process -Force -ErrorAction SilentlyContinue -Name msedge, wsl
       - name: A virtual sound card, whose microphone hears what the computer plays
         if: matrix.microphone == 'real'

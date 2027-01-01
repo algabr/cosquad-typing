@@ -18,8 +18,9 @@ import winreg
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from desk_windows import (APP, HERE, MODELS, PYTHON, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, geometry,  # noqa: E402
-                          in_use, point, start_with_fewer_rights, tap, title, type_text, until, up, user32, window, windows)
+from desk_windows import (APP, HERE, MODELS, PYTHON, SHORTCUT, WINE, Desk, Holding, PackServer, activate, button, click, clipboard, down,  # noqa: E402
+                          geometry, in_use, point, start_with_fewer_rights, tap, title, type_text, until, up, user32,
+                          window, windows)
 
 EN = "changes color depending on how"
 
@@ -32,7 +33,7 @@ def fine(r, live):
     same("problem", r["problem"], "")
     same("messages", r["said"], [])
     same("the clipboard afterwards", clipboard(), "old")
-    assert r["text"] and (r["live"] > 0) == live, r
+    assert r["text"] and live in (None, r["live"] > 0), r
 
 
 # ---------------------------------------------------------------- writing
@@ -45,7 +46,7 @@ def notepad(style):
         wanted, waits = "", []
         for clip, hold in (("en.wav", True), ("ar.wav", False), ("en2.wav", False)):
             r = d.dictate(clip, hold=hold)
-            fine(r, style != "end")
+            fine(r, None if style == "careful" and clip == "en2.wav" else style != "end")
             wanted += r["text"] + " "
             until(lambda: text() == wanted, 3)
             same("the text", text(), wanted)
@@ -62,7 +63,8 @@ def console(style):
         d.console()
         for clip, hold in (("en.wav", True), ("ar.wav", False), ("en2.wav", False)):
             r = d.dictate(clip, hold=hold)
-            fine(r, style != "end")
+            # After Arabic, the first seconds are tried as Arabic too. The careful style may then have nothing sure before the end.
+            fine(r, None if style == "careful" and clip == "en2.wav" else style != "end")
             same("the console's line", d.enter(), r["text"] + " ")
         assert r["text"][0].islower() and r["text"][-1] != ".", "terminal style: " + r["text"]
     return test
@@ -207,6 +209,7 @@ def typing_and_clicking():
     d = Desk("fast", "language=en\n")
     w, text = d.notepad()
     r = d.dictate("en2.wav", during=lambda: type_text("z"), at=5)
+    until(lambda: text().rstrip().endswith(r["text"][-15:]), 4)
     line = text()
     same("typed text", line.count("z"), 1)
     before, after = line.split("z")
@@ -387,6 +390,28 @@ def stop_while_deleting():
         time.sleep(0.5)
         same("the text", text(), "keep me " + r[3] + " " * bool(r[3]))
     return f"{hits} of 5 hit a deletion"
+
+
+def control_meanwhile():
+    """Ctrl goes down again and again while the app writes: no letter becomes a command, and none gets lost."""
+    d = Desk("fast", "language=en\n")
+    _, text = d.notepad()
+    type_text("keep me ")
+
+    def press():
+        end = time.monotonic() + 4.5
+        while time.monotonic() < end:
+            time.sleep(0.13)
+            down("ctrl")
+            time.sleep(0.05)
+            up("ctrl")
+
+    thread = threading.Thread(target=press)
+    r = d.dictate("en.wav", during=thread.start, at=0.5)
+    until(lambda: text() == "keep me " + r["text"] + " ", 5)
+    same("the text", text(), "keep me " + r["text"] + " ")
+    same("problem", r["problem"], "")
+    return f"{r['erased']} deleted"
 
 
 def administrator():
@@ -572,11 +597,16 @@ def welcome():
     d.saved("languages=en")
     time.sleep(0.5)
     x, y, width, height = geometry(w)
-    forward = lambda: (click(x + width - 68, y + height - 46), time.sleep(0.5))
-    forward()
+
+    def forward(step):
+        n = len(d.events())
+        click(x + width - 68, y + height - 46)
+        assert d.wait("step", n, 3), f"no step {step}; in use is {title(in_use())!r}, the window {geometry(w)}"
+
+    forward(2)
     time.sleep(1.5)
     picture("welcome-2")
-    forward()
+    forward(3)
     assert d.wait("ready"), "the language isn't loaded"
     r = d.dictate("en.wav", hold=True)
     assert r["problem"] == "" and EN in r["text"], r
@@ -584,7 +614,7 @@ def welcome():
     tap("ctrl+a", "ctrl+c")
     time.sleep(0.3)
     same("the box", clipboard(), r["text"] + " ")
-    forward()
+    click(x + width - 68, y + height - 46)  # done
     assert until(lambda: not windows(name="Welcome"), 3) and "welcomed=true" in d.conf(), d.conf()
     d.stop_app()
     d.start_app()
@@ -846,7 +876,7 @@ TESTS = {
     "terminal-app": terminal_app, **{f"{b}-{s}": browser(b, s) for b in BROWSERS for s in ("fast", "careful")},
     "several-sentences": several_sentences, "typing-and-clicking": typing_and_clicking, "typing-all-the-time": typing_all_the_time,
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
-    "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "administrator": administrator, "settings": settings,
+    "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
     "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "shortcut-taken": shortcut_taken,
     "slow-tap": slow_tap, "engine-crash": engine_crash, "busy-computer": busy_computer, "pictures": pictures,

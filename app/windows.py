@@ -138,6 +138,16 @@ def press(keys, mark):
     return user32.SendInput(len(events), events, ctypes.sizeof(Input)) == len(events)
 
 
+class Focus(ctypes.Structure):
+    _fields_ = [("size", w.DWORD), ("flags", w.DWORD), ("active", P), ("focus", P), ("capture", P), ("menu", P), ("moving", P), ("caret", P),
+                ("place", w.RECT)]
+
+
+def ask(window, message, a=0, b=0):
+    """Gives a message to another program's window. Returns whether it has done it."""
+    return bool(user32.SendMessageTimeoutW(window, message, a, b, 2, 1500, None))  # SMTO_ABORTIFHUNG
+
+
 class System:
     """The few things the app has to know from Windows. Does what X11 does on Linux."""
 
@@ -159,6 +169,13 @@ class System:
                     names.append(os.path.splitext(os.path.basename(path.value))[0])
                 kernel32.CloseHandle(handle)
         return names
+
+    def text_field(self, window):
+        """The text field in use of the newer Notepad, which needs another way of writing: see Placed. 0 in other windows."""
+        focus, kind = Focus(size=ctypes.sizeof(Focus)), ctypes.create_unicode_buffer(64)
+        if user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(window, None), ctypes.byref(focus)) and focus.focus:
+            user32.GetClassNameW(focus.focus, kind, 64)
+        return focus.focus if kind.value == "RichEditD2DPT" else 0
 
     @staticmethod
     def _trust(process):
@@ -229,7 +246,7 @@ class Piece:
         self.units = memoryview(text.encode("utf-16-le")).cast("H").tolist()
         self.total = 2 * (erase + len(self.units))
         self.seen = self.passed = 0  # events, and keys that reached the window
-        self.stopped = self.hide = False
+        self.broken = self.stopped = self.hide = False
 
     @property
     def done(self):
@@ -245,6 +262,27 @@ class Piece:
         erased = min(self.passed, self.erase)
         units = self.units[:self.passed - erased]
         return erased, len(units) - sum(0xDC00 <= u < 0xE000 for u in units)
+
+
+class Placed:
+    """Text on its way into a text field without keys: the newer Notepad turns fast keys into repeats of the last one.
+
+    Does what Piece does. A key that the user presses at the same moment gets lost in no case: it is before or after the text.
+    """
+
+    def __init__(self, field, erase, text):
+        self.erase, self.text, self.done = erase, text, False
+        threading.Thread(target=self._place, args=(field,), name="text", daemon=True).start()
+
+    def _place(self, field):
+        start, end, text = w.DWORD(), w.DWORD(), ctypes.create_unicode_buffer(self.text)
+        self.done = (ask(field, 0xB0, ctypes.addressof(start), ctypes.addressof(end))  # EM_GETSEL
+                     and ask(field, 0xB1, max(0, start.value - self.erase), end.value)  # EM_SETSEL
+                     and ask(field, 0xC2, 1, ctypes.addressof(text))  # EM_REPLACESEL
+                     and ask(field, 0xB7))  # EM_SCROLLCARET
+
+    def typed(self):
+        return self.erase, len(self.text)
 
 
 class Keys(QObject):
@@ -348,19 +386,20 @@ class Keys(QObject):
 
     def _hooked(self, code, message, address):
         try:
-            if code == 0 and self._keep_back(KeyInfo.from_address(address)):
+            if code == 0 and self._keep_back(KeyInfo.from_address(address), message in (0x101, 0x105)):  # WM_KEYUP, WM_SYSKEYUP
                 return 1
         except Exception as e:  # never in the way of the user's keyboard
             print("The keyboard hook:", repr(e), flush=True)
         return user32.CallNextHookEx(None, code, message, address)
 
-    def _keep_back(self, k):
+    def _keep_back(self, k, up):
         """Sees a key before its window does. Returns whether the window shouldn't get it."""
-        up = bool(k.flags & 0x80)
         if k.flags & 0x10 and k.extra in (OURS, ALONE):  # from a program: this one
             return k.extra == OURS and self._pass(up)
         if k.vk in MODIFIERS:
             self.lifted.discard(k.vk)
+            if not up and self.piece is not None:
+                self.piece.broken = True  # with Ctrl, its next keys would be commands; the rest is sent again later
             return False
         if self.keys and k.vk == self.keys[0] and self.active:
             if self.down_at is not None:
@@ -390,7 +429,9 @@ class Keys(QObject):
         if p is None:
             return False
         if not up:
-            if not p.stopped and p.whole() and (self._clicks() or user32.GetForegroundWindow() != p.window):
+            if not p.seen and self.x.modifiers_down():  # since the app has looked
+                p.broken = True
+            if not p.stopped and p.whole() and (p.broken or self._clicks() or user32.GetForegroundWindow() != p.window):
                 p.stopped = True
             p.hide = p.stopped
             p.passed += not p.stopped
@@ -470,6 +511,9 @@ class Keys(QObject):
 
     def send(self, window, erase, text):
         """Writes into the window in use, if it is still this one."""
+        field = self.x.text_field(window)
+        if field:
+            return Placed(field, erase, text)
         self.piece = Piece(window, erase, text)
         press([event for _ in range(erase) for event in ((BACKSPACE, 0, False), (BACKSPACE, 0, True))]
               + [(0, unit, up) for unit in self.piece.units for up in (False, True)], OURS)
