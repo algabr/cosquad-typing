@@ -39,7 +39,8 @@ def fine(r, live):
 
 def clear(text):
     """Empties the text field, and waits until it is empty."""
-    tap("ctrl+a", "backspace")
+    tap("ctrl+a", hold=0.15)  # as long as a person does: a slow Notepad only looks at Ctrl when it gets to the A
+    tap("backspace")
     assert until(lambda: not text(), 10), f"the text field doesn't get empty: {text()!r}"
 
 
@@ -659,7 +660,8 @@ def my_words():
 def app_language():
     """The app's own pages in its four languages."""
     d = Desk()
-    for name, wanted in (("ar", "إعدادات Cosquad Typing"), ("zh", "Cosquad Typing 设置"), ("es", "Ajustes de Cosquad Typing")):
+    took = {}
+    for name, wanted in (("zh", "Cosquad Typing 设置"), ("ar", "إعدادات Cosquad Typing"), ("es", "Ajustes de Cosquad Typing")):
         d.stop_app()
         with open(d.conf_file, encoding="utf-8") as f:
             conf = f.read()
@@ -667,8 +669,12 @@ def app_language():
             f.write("\n".join(f"app_language={name}" if line.startswith("app_language") else line for line in conf.splitlines()) + "\n")
         d.start_app()
         d.button("left")
-        window(name=wanted, process=d.app.pid, seconds=5)
+        begun = time.time()
+        window(name=wanted, process=d.app.pid)
+        took[name] = round(time.time() - begun, 1)
         picture(f"settings-{name}")
+    assert max(took.values()) < 5, f"the settings open slowly: {took}"
+    return f"opened after {took} s"
 
 
 def small_shape():

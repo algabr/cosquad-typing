@@ -1446,7 +1446,8 @@ class Theme(QObject):
     def style(self, template):
         if template is MENU_STYLE and texts.lang == "ar":
             template += "QMenu::indicator { subcontrol-position: right center; left: -6px; }"
-        return string.Template(template).substitute(THEMES[self.name])
+        mono = 'Consolas, "Segoe UI", "Segoe UI Symbol", "Microsoft YaHei UI"' if WINDOWS else "Consolas, monospace"
+        return string.Template(template).substitute(THEMES[self.name], mono=mono)
 
     def choose(self, choice):
         self.choice = choice if choice in THEMES else "auto"
@@ -1727,7 +1728,7 @@ QWidget { color: $text; font-size: 13px; }
 #key { background: $button; border: 1px solid $keyline; border-bottom: 3px solid $keyline; border-radius: 6px; padding: 4px 10px;
        font-size: 14px; font-weight: bold; }
 #badge { background: $badge; color: $badgetext; border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: bold; }
-#demo { background: $ground; border-radius: 6px; padding: 6px 10px; font-family: Consolas, monospace, "Segoe UI Symbol"; font-size: 13px; color: $demo; }
+#demo { background: $ground; border-radius: 6px; padding: 6px 10px; font-family: $mono; font-size: 13px; color: $demo; }
 QPushButton { background: $button; border: 2px solid transparent; border-radius: 8px; padding: 7px 14px; outline: none; }
 QPushButton:hover { background: $hover; }
 QPushButton:focus { border-color: $focus; }
@@ -3727,9 +3728,10 @@ def main():
         os.environ["QT_QPA_PLATFORM"] = "xcb"
     QLoggingCategory.setFilterRules("qt.text.font.db*=false")  # about fonts for the languages' own names
     app = QApplication(sys.argv[:1])
-    if WINDOWS:  # its own font has no ▾, ✓ and ●. Without a hint, Windows searches all fonts for them, which takes seconds on a cold start
+    if WINDOWS:  # its own font has no ▾ and not all scripts. Without a hint, it searches all fonts for them, which takes seconds on a cold start
         font = app.font()
-        font.setFamilies([font.family(), "Segoe UI Symbol"])
+        font.setFamilies([font.family(), "Segoe UI Symbol", "Microsoft YaHei UI",  # signs; Chinese and Japanese
+                          "Nirmala UI", "Leelawadee UI", "Malgun Gothic", "Myanmar Text", "Ebrima"])  # India; Thai, Lao and Khmer; Korean; Burmese; Amharic
         app.setFont(font)
     app.setStyle("Fusion")  # the same on every desktop
     if not WINDOWS:

@@ -170,10 +170,10 @@ def up(keys):
         time.sleep(0.02)
 
 
-def tap(*all_keys):
+def tap(*all_keys, hold=0.03):
     for keys in all_keys:
         down(keys)
-        time.sleep(0.03)
+        time.sleep(hold)
         up(keys)
         time.sleep(0.03)
 
