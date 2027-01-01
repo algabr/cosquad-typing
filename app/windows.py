@@ -562,7 +562,11 @@ class Microphone(QObject):
         self.end_at = 0
 
     def _run(self):
-        problem = self._record()
+        try:
+            problem = self._record()
+        except Exception as e:  # whatever it was, the app has to know that nothing more will come
+            print("The microphone:", repr(e), flush=True)
+            problem = tr("The microphone stopped. {why}", why="").strip()
         self.running = False
         self.stopped.emit("" if self.end_at is not None else problem)
 

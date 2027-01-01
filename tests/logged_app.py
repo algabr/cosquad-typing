@@ -79,9 +79,14 @@ class PlayedFiles(v.Recorder):
             os.remove(place)  # from before
         while self.end_at is None or time.monotonic() < self.end_at:
             if os.path.exists(place):
-                with open(place, encoding="utf-8") as f:
-                    files = f.read().split("\n")
-                os.remove(place)
+                try:
+                    with open(place, encoding="utf-8") as f:
+                        files = f.read().split("\n")
+                    os.remove(place)
+                except PermissionError:  # Windows still looks at the new file
+                    continue
+                if files == ["broken"]:
+                    raise OSError("a fault that nobody has thought of")
                 for file in files:
                     with wave.open(file) as f:
                         sound += f.readframes(f.getnframes())

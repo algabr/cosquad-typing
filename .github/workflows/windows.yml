@@ -93,6 +93,7 @@ jobs:
           # Later, WSL would ask in a window of its own to be updated, and Firefox to be pinned.
           New-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe" | New-ItemProperty -Name Debugger -Value C:\Windows\System32\systray.exe | Out-Null
           Set-ItemProperty -ErrorAction Continue HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications ToastEnabled 0 -Type DWord
+          Get-Service WpnUserService*, WpnService | Stop-Service -Force -ErrorAction Continue  # it shows the messages in the corner
           Stop-Process -Force -ErrorAction SilentlyContinue -Name msedge, wsl
           exit 0  # also if none of them was running
       - name: A virtual sound card, whose microphone hears what the computer plays

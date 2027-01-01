@@ -738,6 +738,22 @@ def microphone():
     return f"{devices} microphones"
 
 
+def microphone_breaks():
+    """A fault in the middle of a recording: the app says so, keeps what it has written, and can record again."""
+    d = Desk("fast", "language=en\n")
+    _, text = d.notepad()
+    tap(SHORTCUT)
+    assert d.wait("start", 0, 5), "it doesn't record"
+    with open(d.sound + ".new", "w") as f:
+        f.write("broken")
+    os.replace(d.sound + ".new", d.sound)
+    assert "The microphone stopped" in (d.wait("gave up", 0, 6) or "  ?")[2], d.events()
+    time.sleep(1)
+    r = d.dictate("en.wav")
+    until(lambda: text() == r["text"] + " ", 4)
+    same("the text of the next recording", text(), r["text"] + " ")
+
+
 def shortcut_taken():
     other = sp.Popen([sys.executable, "-c", "import ctypes, time\nassert ctypes.windll.user32.RegisterHotKey(None, 1, 6, 0x20)\n"
                       "print('ok', flush=True)\ntime.sleep(60)"], stdout=sp.PIPE, text=True)
@@ -879,7 +895,7 @@ TESTS = {
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
     "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
-    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "shortcut-taken": shortcut_taken,
+    "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "shortcut-taken": shortcut_taken,
     "slow-tap": slow_tap, "engine-crash": engine_crash, "busy-computer": busy_computer, "pictures": pictures,
 }
 
