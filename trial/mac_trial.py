@@ -103,7 +103,7 @@ def terminal():
 
 def browser(name, *args):
     def test():
-        value = [None]
+        value, newest, lock = [None], [0], threading.Lock()
 
         class Page(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -113,10 +113,13 @@ def browser(name, *args):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
-                self.wfile.write(b"<title>trial</title><textarea autofocus rows=9 cols=70 oninput=\"fetch('/v',{method:'POST',body:this.value})\"></textarea>")
+                self.wfile.write(b"<title>trial</title><textarea autofocus rows=9 cols=70 oninput=\"fetch('/'+(window.n=(window.n||0)+1),{method:'POST',body:this.value})\"></textarea>")
 
             def do_POST(self):
-                value[0] = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                text, number = self.rfile.read(int(self.headers["Content-Length"])).decode(), int(self.path[1:])
+                with lock:  # they can arrive in another order than they were sent
+                    if number > newest[0]:
+                        newest[0], value[0] = number, text
                 self.send_response(200)
                 self.end_headers()
 
@@ -232,6 +235,8 @@ fprintf(f, "control other apps %d, post %d, hear %d, microphone %ld", AXIsProces
         problem = run("open", "-W", folder + "/Trial.app")
         return until(lambda: os.path.exists("/tmp/trial-app.txt") and open("/tmp/trial-app.txt").read(), 10) or problem
     print("without rights:", ask())
+    run(place + "/MacOS/trial")
+    print("started by the test itself:", open("/tmp/trial-app.txt").read())
     for service, db in (("kTCCServiceAccessibility", "/Library/Application Support/com.apple.TCC/TCC.db"),
                         ("kTCCServiceMicrophone", os.path.expanduser("~/Library/Application Support/com.apple.TCC/TCC.db"))):
         print(service, run("sudo", "sqlite3", db, f"INSERT OR REPLACE INTO access VALUES('{service}','io.github.algabr.trial',0,2,0,1,NULL,NULL,NULL,'UNUSED',NULL,0,"
@@ -318,13 +323,18 @@ def microphone():
     sound = b"".join(pieces)
     loudest = max((abs(x) for x in struct.unpack(f"<{len(sound) // 2}h", sound)), default=0)
     print(f"{len(sound) / 32000:.1f} s recorded, the loudest: {loudest}")
-    if loudest > 300:
+    if loudest > 50:  # the clip itself has 197
         recognize("through the microphone", sound, len(sound) / 32000)
 
 
+FIREFOX = tempfile.mkdtemp()
+with open(FIREFOX + "/user.js", "w") as f:  # without its welcome page
+    f.write("".join(f'user_pref("{name}", {value});\n' for name, value in (
+        ("browser.preonboarding.enabled", "false"), ("termsofuse.bypassNotification", "true"), ("browser.aboutwelcome.enabled", "false"),
+        ("datareporting.policy.dataSubmissionPolicyBypassNotification", "true"), ("browser.shell.checkDefaultBrowser", "false"))))
 PARTS = [rights, speech, textedit, terminal, browser("Safari"),
          browser("Google Chrome", "--no-first-run", "--no-default-browser-check", "--user-data-dir=/tmp/chrome"),
-         browser("Firefox", "-profile", tempfile.mkdtemp()), keys_of_others, bar, own_app, microphone]
+         browser("Firefox", "-profile", FIREFOX), keys_of_others, bar, own_app, microphone]
 for part in PARTS:
     print(f"\n######## {part.__name__ if part.__name__ != 'test' else 'browser'}")
     try:
