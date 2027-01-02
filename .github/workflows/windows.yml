@@ -38,8 +38,18 @@ jobs:
       fail-fast: false
       matrix:
         on: [windows-2022, windows-2025, windows-11-arm]
-        part: [0, 1, 2]
+        part: [0, 1, 2, 3]
         microphone: [played]
+        include:
+          - {on: windows-2025, part: 0, microphone: real}
+          - {on: windows-2022, part: 1, microphone: again}
+          - {on: windows-2022, part: 2, microphone: again}
+          - {on: windows-2025, part: 1, microphone: again}
+          - {on: windows-2025, part: 2, microphone: again}
+          - {on: windows-11-arm, part: 1, microphone: again}
+          - {on: windows-11-arm, part: 2, microphone: again}
+          - {on: windows-2022, part: 0, microphone: large}
+          - {on: windows-2025, part: 0, microphone: large}
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
@@ -102,18 +112,9 @@ jobs:
       - name: Tests
         if: matrix.microphone == 'played'
         shell: pwsh
-        run: |
-          if ("${{ matrix.part }}" -eq "2") {  # does the test find the fault, if the app is without its repair?
-            $f = "C:\test\app\app\windows.py"; $t = [IO.File]::ReadAllText($f); $n = $t.Replace("time.monotonic() - self.modifier_at < 0.05", "False")
-            if ($n -eq $t) { throw "nothing replaced" }; [IO.File]::WriteAllText($f, $n)
-            python -B tests\test_windows.py stop-with-late-ctrl stop-with-late-ctrl stop-with-late-ctrl
-          } elseif ("${{ matrix.part }}" -eq "1") {
-            python -B tests\test_windows.py (@("chrome-fast", "held-key", "edge-fast", "lost-release", "slow-tap") * 3)
-          } else {
-            python -B tests\test_windows.py (@("stop-with-late-ctrl", "stop-while-deleting", "stop-while-deleting", "stop-while-deleting") * 4)
-          }
+        run: python -B tests\test_windows.py
         env:
-          PART: 0/1
+          PART: ${{ matrix.part }}/4
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
