@@ -37,9 +37,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [windows-2022]
-        part: [0, 1, 2]
+        on: [windows-2022, windows-2025, windows-11-arm]
+        part: [0, 1, 2, 3]
         microphone: [played]
+        include:
+          - {on: windows-2025, part: 0, microphone: real}
+          - {on: windows-2022, part: 1, microphone: again}
+          - {on: windows-2022, part: 2, microphone: again}
+          - {on: windows-2025, part: 1, microphone: again}
+          - {on: windows-2025, part: 2, microphone: again}
+          - {on: windows-11-arm, part: 1, microphone: again}
+          - {on: windows-11-arm, part: 2, microphone: again}
+          - {on: windows-2022, part: 0, microphone: large}
+          - {on: windows-2025, part: 0, microphone: large}
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
@@ -102,15 +112,15 @@ jobs:
       - name: Tests
         if: matrix.microphone == 'played'
         shell: pwsh
-        run: python -B tests\test_windows.py finger-notepad finger-edge finger-firefox
+        run: python -B tests\test_windows.py
         env:
-          PART: ${{ matrix.part }}/3
+          PART: ${{ matrix.part }}/4
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
         run: |
           $first = @{"1" = "app-language"; "2" = "languages"}["${{ matrix.part }}"]  # slow only on a computer that hasn't shown these letters yet
-          python -B tests\test_windows.py (@($first) + @("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome") * 2)
+          python -B tests\test_windows.py (@($first) + @("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome", "quick-taps", "left-out", "finger-edge") * 2)
       - name: Tests with everything shown at 150 %, as on many laptops
         if: matrix.microphone == 'large'
         shell: pwsh

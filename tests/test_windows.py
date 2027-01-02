@@ -261,7 +261,8 @@ def finger(name):
         if WINE:
             return "skipped: Wine has no fingers"
         os.environ["LOG_KEYS"] = "1"
-        d = Desk("fast", "language=en\n")
+        # Above, because Windows may open its own keyboard below for a finger.
+        d = Desk("fast", "language=en\nposition=@Point(960 60)\n")
         if name == "notepad":
             w, text = d.notepad()
             edit = child(w, "Edit", "RichEditD2DPT")
