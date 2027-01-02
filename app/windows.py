@@ -149,7 +149,7 @@ SIGNS = range(0xBA, 0xE3)  # keys whose sign depends on the keyboard
 
 # Marks on the app's own keys: text, help for the modifiers, and the question whether all keys before it are through. Those of
 # a text also have their number, above the lower 32 bits.
-OURS, ALONE, THROUGH = 0x43515459, 0x4351545A, 0x4351545B
+OURS, ALONE, THROUGH, LATE = 0x43515459, 0x4351545A, 0x4351545B, 0x4351545C  # the last one: keys of the user that had to wait
 
 
 def is_down(vk):
@@ -372,7 +372,7 @@ class Hands:
     touch until then. If it is on the bar, the bar says so.
     """
 
-    MOMENT = 0.35  # s, for the program to move its cursor
+    MOMENT = 0.6  # s, for the program to move its cursor, or for the bar to hear of it
     EARLY = 0.1  # s, by which the bar may hear of it before this does
 
     def __init__(self, x):
@@ -462,6 +462,7 @@ class Keys(QObject):
         self.writing = False
         self.piece = self.placed = None  # the last ones
         self.late, self.late_at = [], 0.0  # keys of the user that wait for the end of a text, and since when
+        self.back, self.back_at = [], 0.0  # those that are on their way again
         self.hook = self.timer = self.hands = None
         self.menu = False  # is one of the bar's menus open? A click elsewhere closes it
         self.lifted = set()  # modifiers still under the user's fingers, although the app has let go of them
@@ -522,6 +523,7 @@ class Keys(QObject):
         self.hands.watch(True)
 
     def _rest(self):
+        self.back = []
         self._give_back()
         if self.timer:
             user32.UnhookWindowsHookEx(self.hook)
@@ -530,6 +532,8 @@ class Keys(QObject):
             self.hands.watch(self.menu)
 
     def _look(self):
+        if self.back and time.monotonic() - self.back_at > 0.1:
+            self.back = []  # Windows has left out the hook for the last of them
         if self.late and time.monotonic() - self.late_at > 0.1:
             self._give_back()
         if self.down_at is not None and not self.hidden and not is_down(self.keys[0]):
@@ -545,8 +549,8 @@ class Keys(QObject):
         # PowerShell would write Ctrl and that key as "@", but a console has no direction to turn and no menu for Ctrl+Alt.
         if self.keys[1] and not (self.keys[1] & CONTROL and self.x.in_console()):
             between = [(UNUSED, 0, False), (UNUSED, 0, True)]
-            if self.late:
-                self.late += between
+            if self.late or self.back:
+                self._queue(*between)
             else:
                 press(between, ALONE)
         self.down_at = self.last_at = at
@@ -586,11 +590,11 @@ class Keys(QObject):
 
     def _keep_back(self, k, up):
         """Sees a key before its window does. Returns whether the window shouldn't get it."""
-        if k.flags & 0x10 and k.extra & 0xFFFFFFFF in (OURS, ALONE, THROUGH):  # from a program: this one
+        if k.flags & 0x10 and k.extra & 0xFFFFFFFF in (OURS, ALONE, THROUGH, LATE):  # from a program: this one
             hidden = self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
-            if self.late and self.piece.done:
-                self.work.put(self._give_back)
-                user32.PostThreadMessageW(self.thread, self.CALL, 0, 0)
+            if k.extra & 0xFFFFFFFF == LATE and (k.extra >> 32) + 1 >= len(self.back):
+                self.back = []
+            self._soon()
             return hidden
         if k.vk in MODIFIERS:
             self.lifted.discard(k.vk)
@@ -621,7 +625,7 @@ class Keys(QObject):
 
     def _mask(self):
         """The modifiers under the user's fingers."""
-        late = {vk: not up for vk, _, up, *_ in self.late}
+        late = {vk: not up for vk, _, up, *_ in self.back + self.late}
         down = lambda vk: late.get(vk, vk in self.lifted or is_down(vk))
         return sum(bit for bit, keys in ((SHIFT, SHIFTS), (CONTROL, CONTROLS), (ALT, ALTS), (SUPER, SUPERS)) if any(map(down, keys)))
 
@@ -654,17 +658,29 @@ class Keys(QObject):
         Waiting here doesn't help: once a finger has been on the screen, Windows itself waits for this hook then. So Ctrl is sent again later.
         What the user presses meanwhile waits behind it.
         """
-        if not self.late:
+        if not self.late and not self.back:
             if up or k.vk not in MODIFIERS or self.piece is None or self.piece.done:
                 return False
-            self.late_at = time.monotonic()
-        self.late.append((0, k.scan, up) if k.vk == SIGN else (k.vk, 0, up, k.scan & 0xFF, k.flags & 1))
+        self._queue((0, k.scan, up) if k.vk == SIGN else (k.vk, 0, up, k.scan & 0xFF, k.flags & 1))
         return True
 
+    def _queue(self, *keys):
+        self.late_at = self.late_at if self.late else time.monotonic()
+        self.late += keys
+
     def _give_back(self):
-        keys, self.late = self.late, []
-        if keys:
-            press(keys, ALONE)
+        """Sends the keys that had to wait. The next ones wait until these are through: if Ctrl was let go before it is down, it would stay down."""
+        if self.back and time.monotonic() - self.back_at < 0.1:
+            return
+        self.back, self.late, self.back_at = self.late, [], time.monotonic()
+        if self.back:
+            press(self.back, LATE)
+
+    def _soon(self):
+        """Gives them back after this key, if nothing is in the way any more."""
+        if self.late and not self.back and (self.piece is None or self.piece.done):
+            self.work.put(self._give_back)
+            user32.PostThreadMessageW(self.thread, self.CALL, 0, 0)
 
     def _just_pressed(self):
         """Has the user pressed Ctrl, Shift, Alt or Windows so recently that Windows itself may not tell of it yet?"""
@@ -737,7 +753,7 @@ class Keys(QObject):
 
     def finger(self):
         """Should the next keys wait? A finger on the screen may be about to move the cursor, or Ctrl has only just come."""
-        return self.hands.waiting or bool(self.late) or self._just_pressed()
+        return self.hands.waiting or bool(self.late or self.back) or self._just_pressed()
 
     def on_bar(self):
         """The bar was pressed. If that was by a finger, it doesn't move the cursor."""

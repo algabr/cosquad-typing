@@ -38,12 +38,12 @@ def until(what, seconds):
     return what()
 
 
-def later(seconds, *what):
+def later(seconds, *what, between=0.01):
     def do():
         time.sleep(seconds)
         for one in what:
             one()
-            time.sleep(0.01)
+            time.sleep(between)
     t = threading.Thread(target=do)
     t.start()
     return t
@@ -53,7 +53,8 @@ def ctrl(keys, way):
     """Deletes 30 letters, and presses Ctrl meanwhile. Returns whether that was in time, and what is wrong."""
     put(WORDS)
     keys._hold = type(keys)._hold.__get__(keys) if way == "now" else lambda k, up: False
-    t = later(random.uniform(0, 0.012), lambda: windows.press([(0xA2, 0, False)], 0), lambda: windows.press([(0xA2, 0, True)], 0))
+    t = later(random.uniform(0, 0.012), lambda: windows.press([(0xA2, 0, False)], 0), lambda: windows.press([(0xA2, 0, True)], 0),
+              between=random.uniform(0, 0.02))  # shorter than anybody's finger, since it mustn't stay down in any case
     p = keys.send(window, 30, "")
     until(lambda: p.done, 2)
     t.join()
