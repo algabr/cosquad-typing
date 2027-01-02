@@ -157,12 +157,12 @@ def is_down(vk):
 
 
 def press(keys, mark):
-    """Sends (key, sign, is it let go) to the window in use, all at once."""
+    """Sends (key, sign, is it let go) to the window in use, all at once. For a key of the user also its place on the keyboard."""
     events = (Input * len(keys))()
-    for i, (e, (vk, sign, up)) in enumerate(zip(events, keys)):
+    for i, (e, (vk, sign, up, *place)) in enumerate(zip(events, keys)):
         e.type = 1  # a key
-        e.u.key = KeyInput(vk, sign or (user32.MapVirtualKeyW(vk, 0) if vk else 0),
-                           (2 if up else 0) | (4 if sign else 0) | (1 if vk in (*SUPERS, 0xA3, 0xA5) else 0), 0, mark | i << 32)
+        scan, extended = place or (sign or (user32.MapVirtualKeyW(vk, 0) if vk else 0), vk in (*SUPERS, 0xA3, 0xA5))
+        e.u.key = KeyInput(vk, scan, (2 if up else 0) | (4 if sign else 0) | (1 if extended else 0), 0, mark | i << 32)
     return user32.SendInput(len(events), events, ctypes.sizeof(Input)) == len(events)
 
 
@@ -461,6 +461,7 @@ class Keys(QObject):
         self.modifier_at = 0.0  # when the user last pressed Ctrl, Shift, Alt or Windows
         self.writing = False
         self.piece = self.placed = None  # the last ones
+        self.late, self.late_at = [], 0.0  # keys of the user that wait for the end of a text, and since when
         self.hook = self.timer = self.hands = None
         self.menu = False  # is one of the bar's menus open? A click elsewhere closes it
         self.lifted = set()  # modifiers still under the user's fingers, although the app has let go of them
@@ -521,6 +522,7 @@ class Keys(QObject):
         self.hands.watch(True)
 
     def _rest(self):
+        self._give_back()
         if self.timer:
             user32.UnhookWindowsHookEx(self.hook)
             user32.KillTimer(None, self.timer)
@@ -528,6 +530,8 @@ class Keys(QObject):
             self.hands.watch(self.menu)
 
     def _look(self):
+        if self.late and time.monotonic() - self.late_at > 0.1:
+            self._give_back()
         if self.down_at is not None and not self.hidden and not is_down(self.keys[0]):
             self._end(kernel32.GetTickCount())
         if self.writing:
@@ -540,7 +544,11 @@ class Keys(QObject):
         # The window sees only the modifiers: Ctrl+Shift alone would turn the text's direction or change the keyboard, Alt open a menu.
         # PowerShell would write Ctrl and that key as "@", but a console has no direction to turn and no menu for Ctrl+Alt.
         if self.keys[1] and not (self.keys[1] & CONTROL and self.x.in_console()):
-            press([(UNUSED, 0, False), (UNUSED, 0, True)], ALONE)
+            between = [(UNUSED, 0, False), (UNUSED, 0, True)]
+            if self.late:
+                self.late += between
+            else:
+                press(between, ALONE)
         self.down_at = self.last_at = at
         self.hidden = hidden
         self._watch()
@@ -579,17 +587,20 @@ class Keys(QObject):
     def _keep_back(self, k, up):
         """Sees a key before its window does. Returns whether the window shouldn't get it."""
         if k.flags & 0x10 and k.extra & 0xFFFFFFFF in (OURS, ALONE, THROUGH):  # from a program: this one
-            return self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
+            hidden = self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
+            if self.late and self.piece.done:
+                self.work.put(self._give_back)
+                user32.PostThreadMessageW(self.thread, self.CALL, 0, 0)
+            return hidden
         if k.vk in MODIFIERS:
             self.lifted.discard(k.vk)
             if not up and not is_down(k.vk):  # not when it repeats while it is held
                 self.modifier_at = time.monotonic()
             if not up and self.piece is not None:
                 self.piece.broken = True  # with Ctrl, its next keys would be commands; the rest is sent again later
-                self._let_arrive(self.piece)
             if not up and self.down_at is not None and self.hidden:
                 self._end(self.last_at)  # the shortcut is pressed anew, so it was let go: Windows leaves the hook out when it is late
-            return False
+            return self._hold(k, up)
         if self.keys and k.vk == self.keys[0] and self.active:
             if self.down_at is not None and not up and self.hidden:
                 self._anew(k.time)
@@ -599,18 +610,19 @@ class Keys(QObject):
                     return True  # it repeats while it is held
                 hidden = self.hidden
                 self._end(k.time)
-                return hidden
+                return hidden or self._hold(k, up)
             # Windows itself may not recognize the shortcut now, since the app may have let go of the modifiers.
             if not up and self._mask() == self.keys[1]:
                 self._begin(k.time, hidden=True)
                 return True
         if not up and k.vk not in NOT_TYPING:
             self.count += 1
-        return False
+        return self._hold(k, up)
 
     def _mask(self):
         """The modifiers under the user's fingers."""
-        down = lambda vk: vk in self.lifted or is_down(vk)
+        late = {vk: not up for vk, _, up, *_ in self.late}
+        down = lambda vk: late.get(vk, vk in self.lifted or is_down(vk))
         return sum(bit for bit, keys in ((SHIFT, SHIFTS), (CONTROL, CONTROLS), (ALT, ALTS), (SUPER, SUPERS)) if any(map(down, keys)))
 
     def _pass(self, mark, number, up):
@@ -635,12 +647,24 @@ class Keys(QObject):
         p.seen += 1
         return p.hide
 
-    def _let_arrive(self, p):
-        """Waits until Windows has the key of the app that the hook has just let through. Else Ctrl could overtake it, and Backspace takes a word."""
-        if p.seen % 2 and not p.hide:  # the press of a key came last
-            vk, end = BACKSPACE if p.seen <= 2 * p.erase else SIGN, time.monotonic() + 0.02
-            while not is_down(vk) and time.monotonic() < end:
-                time.sleep(0.0005)
+    def _hold(self, k, up):
+        """Ctrl has to wait until the rest of the app's text is held back, which takes a few ms.
+
+        Else it could overtake a Backspace that the hook has let through but Windows hasn't got yet, and that one would take a whole word.
+        Waiting here doesn't help: once a finger has been on the screen, Windows itself waits for this hook then. So Ctrl is sent again later.
+        What the user presses meanwhile waits behind it.
+        """
+        if not self.late:
+            if up or k.vk not in MODIFIERS or self.piece is None or self.piece.done:
+                return False
+            self.late_at = time.monotonic()
+        self.late.append((0, k.scan, up) if k.vk == SIGN else (k.vk, 0, up, k.scan & 0xFF, k.flags & 1))
+        return True
+
+    def _give_back(self):
+        keys, self.late = self.late, []
+        if keys:
+            press(keys, ALONE)
 
     def _just_pressed(self):
         """Has the user pressed Ctrl, Shift, Alt or Windows so recently that Windows itself may not tell of it yet?"""
@@ -694,6 +718,8 @@ class Keys(QObject):
         self.placed = None
 
         def begin():
+            self._give_back()
+            self.piece = None
             self._clicks()  # forgets the earlier ones
             self.count, self.writing = 0, True
             self._watch(anew=True)
@@ -711,7 +737,7 @@ class Keys(QObject):
 
     def finger(self):
         """Should the next keys wait? A finger on the screen may be about to move the cursor, or Ctrl has only just come."""
-        return self.hands.waiting or self._just_pressed()
+        return self.hands.waiting or bool(self.late) or self._just_pressed()
 
     def on_bar(self):
         """The bar was pressed. If that was by a finger, it doesn't move the cursor."""

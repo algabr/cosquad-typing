@@ -608,6 +608,10 @@ def race(how):
         if (how == "click") != (kind(field) == "RichEditD2DPT"):
             return "skipped: this Notepad gets its text in another way"
         x, y, width, height = geometry(field)
+        if not WINE:
+            Finger().tap(x + 30, y + 10)  # from then on, Windows passes on keys in another way
+            time.sleep(1)
+            activate(window)
         point(x + 30, y + 10)
         p = sp.run([PYTHON, "-B", os.path.join(HERE, "race_windows.py"), how, str(window), str(field)], capture_output=True, text=True, encoding="utf-8",
                    env={**os.environ, "APP": APP}, timeout=200)
@@ -616,7 +620,7 @@ def race(how):
         now = out["now"]
         assert now["hits"] >= 5, f"too few at the right moment, so this has tested nothing: {out}"
         assert not now["wrong"] or len(out) > 1, out
-        return json.dumps(out)[:2500] + "\n" + p.stderr[-9000:]
+        return json.dumps(out)[:900]
     return test
 
 
