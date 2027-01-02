@@ -149,7 +149,8 @@ SIGNS = range(0xBA, 0xE3)  # keys whose sign depends on the keyboard
 
 # Marks on the app's own keys: text, help for the modifiers, and the question whether all keys before it are through. Those of
 # a text also have their number, above the lower 32 bits.
-OURS, ALONE, THROUGH, LATE = 0x43515459, 0x4351545A, 0x4351545B, 0x4351545C  # the last one: keys of the user that had to wait
+OURS, ALONE, THROUGH = 0x43515459, 0x4351545A, 0x4351545B
+LATE, THERE = 0x4351545C, 0x4351545D  # keys of the user that had to wait, and the sign behind them
 
 
 def is_down(vk):
@@ -424,16 +425,15 @@ class Hands:
                 on = 0x42 in found[:n.value]  # the tip touches the screen
         return on
 
-    def moved_cursor(self):
-        """Asked again and again: has one now been somewhere else than on the bar?"""
+    def moved_cursor(self, tell):
+        """Asked again and again: has one now been somewhere else than on the bar? Tells it before the text may go on."""
         if self.waiting:
             now = time.monotonic()
             if self.on_bar_at > self.began - self.EARLY:
                 self.waiting = False
             elif now - self.latest > 1 if self.touching else now - self.left > self.MOMENT:  # the first: its end got lost
+                tell()
                 self.waiting = False
-                return True
-        return False
 
 
 class Keys(QObject):
@@ -540,9 +540,12 @@ class Keys(QObject):
             self._end(kernel32.GetTickCount())
         if self.writing:
             self._clicks()
-            self.count += self.hands.moved_cursor()
+            self.hands.moved_cursor(self._moved)
         elif self.down_at is None:
             self._rest()
+
+    def _moved(self):
+        self.count += 1
 
     def _begin(self, at, hidden):
         # The window sees only the modifiers: Ctrl+Shift alone would turn the text's direction or change the keyboard, Alt open a menu.
@@ -590,10 +593,10 @@ class Keys(QObject):
 
     def _keep_back(self, k, up):
         """Sees a key before its window does. Returns whether the window shouldn't get it."""
-        if k.flags & 0x10 and k.extra & 0xFFFFFFFF in (OURS, ALONE, THROUGH, LATE):  # from a program: this one
+        if k.flags & 0x10 and k.extra & 0xFFFFFFFF in (OURS, ALONE, THROUGH, LATE, THERE):  # from a program: this one
             hidden = self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
-            if k.extra & 0xFFFFFFFF == LATE and (k.extra >> 32) + 1 >= len(self.back):
-                self.back = []
+            if k.extra & 0xFFFFFFFF == THERE:
+                self.back, hidden = [], True
             self._soon()
             return hidden
         if k.vk in MODIFIERS:
@@ -669,12 +672,16 @@ class Keys(QObject):
         self.late += keys
 
     def _give_back(self):
-        """Sends the keys that had to wait. The next ones wait until these are through: if Ctrl was let go before it is down, it would stay down."""
+        """Sends the keys that had to wait. The next ones wait until Windows has these: if Ctrl was let go before it is down, it would stay down.
+
+        A key that the hook has let through isn't there yet, but it is when the next one comes. So one without a meaning follows, as a sign.
+        """
         if self.back and time.monotonic() - self.back_at < 0.1:
             return
         self.back, self.late, self.back_at = self.late, [], time.monotonic()
         if self.back:
             press(self.back, LATE)
+            press([(UNUSED, 0, True)], THERE)
 
     def _soon(self):
         """Gives them back after this key, if nothing is in the way any more."""

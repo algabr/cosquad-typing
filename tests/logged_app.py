@@ -284,11 +284,11 @@ if v.WINDOWS and os.environ.get("LOG_KEYS"):
 if v.WINDOWS and hasattr(v.windows, "Hands"):
     look = v.windows.Hands.moved_cursor
 
-    def looked(self):
-        waited, moved = self.waiting, look(self)
+    def looked(self, tell):
+        waited, moved = self.waiting, []
+        look(self, lambda: (tell(), moved.append(True)))
         if waited and not self.waiting:
             log("finger", "moved the cursor" if moved else "was on the bar")
-        return moved
 
     v.windows.Hands.moved_cursor = looked
 if v.WINDOWS:
