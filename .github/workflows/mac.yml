@@ -1,0 +1,43 @@
+# A trial: what may a program do on GitHub's Macs? It publishes nothing.
+name: Mac
+on:
+  push:
+    branches: [mac]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15, macos-15-intel, macos-26, macos-26-intel, xcode-27]
+    name: ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 25
+    env:
+      MODELS: /tmp/models
+      PICTURES: /tmp/pictures
+      PYTHONUNBUFFERED: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            engine/target
+            models
+          key: trial-${{ matrix.on }}-${{ hashFiles('engine/**/*.rs', 'engine/Cargo.lock') }}
+      - run: packaging/get-models.sh
+      - run: cd engine && cargo build --release --locked
+      - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q PyQt6==6.11.0 PyQt6-Qt6==6.11.2
+      - name: The trial
+        run: mkdir -p $PICTURES && /tmp/py/bin/python -B trial/mac_trial.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.on }}
+          path: /tmp/pictures
+          if-no-files-found: ignore
