@@ -133,7 +133,7 @@ for dll, name, result, args in [
 
 # ---------------------------------------------------------------- keys and windows
 
-BACKSPACE, UNUSED = 0x08, 0xE8  # the second one has no meaning
+BACKSPACE, SIGN, UNUSED = 0x08, 0xE7, 0xE8  # the second one stands for any sign, and the third one has no meaning
 SHIFTS, CONTROLS, ALTS, SUPERS = (0xA0, 0xA1), (0xA2, 0xA3), (0xA4, 0xA5), (0x5B, 0x5C)
 MODIFIERS = (*SHIFTS, *CONTROLS, *ALTS, *SUPERS)
 SHIFT, CONTROL, ALT, SUPER = 1, 4, 8, 64  # as in parse_shortcut
@@ -327,18 +327,27 @@ class Placed:
     """Text on its way into a text field without keys: the newer Notepad turns fast keys into repeats of the last one.
 
     Does what Piece does. A key that the user presses at the same moment gets lost in no case: it is before or after the text.
+    The field may get a click before the app knows of it. So the cursor has to be where the last text has left it (`at`), if there was one.
     """
 
-    def __init__(self, field, erase, text):
-        self.erase, self.text, self.done = erase, text, False
+    def __init__(self, field, erase, text, at=None):
+        self.field, self.erase, self.text, self.at, self.done, self.moved = field, erase, text, at, False, False
         threading.Thread(target=self._place, args=(field,), name="text", daemon=True).start()
 
     def _place(self, field):
         start, end, text = w.DWORD(), w.DWORD(), ctypes.create_unicode_buffer(self.text)
-        self.done = (ask(field, 0xB0, ctypes.addressof(start), ctypes.addressof(end))  # EM_GETSEL
-                     and ask(field, 0xB1, max(0, start.value - self.erase), end.value)  # EM_SETSEL
-                     and ask(field, 0xC2, 1, ctypes.addressof(text))  # EM_REPLACESEL
-                     and ask(field, 0xB7))  # EM_SCROLLCARET
+        where = lambda: ask(field, 0xB0, ctypes.addressof(start), ctypes.addressof(end))  # EM_GETSEL
+        if not where():
+            return
+        if self.at is not None and not start.value == end.value == self.at:
+            self.erase, self.text, self.moved = 0, "", True
+            self.done = True
+            return
+        if (ask(field, 0xB1, max(0, start.value - self.erase), end.value)  # EM_SETSEL
+                and ask(field, 0xC2, 1, ctypes.addressof(text))  # EM_REPLACESEL
+                and ask(field, 0xB7) and where()):  # EM_SCROLLCARET
+            self.at = end.value
+            self.done = True
 
     def ask(self):
         pass
@@ -451,7 +460,7 @@ class Keys(QObject):
         self.presses = 0  # of the mouse, at the last look
         self.modifier_at = 0.0  # when the user last pressed Ctrl, Shift, Alt or Windows
         self.writing = False
-        self.piece = None
+        self.piece = self.placed = None  # the last ones
         self.hook = self.timer = self.hands = None
         self.menu = False  # is one of the bar's menus open? A click elsewhere closes it
         self.lifted = set()  # modifiers still under the user's fingers, although the app has let go of them
@@ -577,6 +586,7 @@ class Keys(QObject):
                 self.modifier_at = time.monotonic()
             if not up and self.piece is not None:
                 self.piece.broken = True  # with Ctrl, its next keys would be commands; the rest is sent again later
+                self._let_arrive(self.piece)
             if not up and self.down_at is not None and self.hidden:
                 self._end(self.last_at)  # the shortcut is pressed anew, so it was let go: Windows leaves the hook out when it is late
             return False
@@ -624,6 +634,13 @@ class Keys(QObject):
             p.passed += not p.stopped
         p.seen += 1
         return p.hide
+
+    def _let_arrive(self, p):
+        """Waits until Windows has the key of the app that the hook has just let through. Else Ctrl could overtake it, and Backspace takes a word."""
+        if p.seen % 2 and not p.hide:  # the press of a key came last
+            vk, end = BACKSPACE if p.seen <= 2 * p.erase else SIGN, time.monotonic() + 0.02
+            while not is_down(vk) and time.monotonic() < end:
+                time.sleep(0.0005)
 
     def _just_pressed(self):
         """Has the user pressed Ctrl, Shift, Alt or Windows so recently that Windows itself may not tell of it yet?"""
@@ -674,6 +691,8 @@ class Keys(QObject):
     # ---- what the user does while text is being written
 
     def start(self):
+        self.placed = None
+
         def begin():
             self._clicks()  # forgets the earlier ones
             self.count, self.writing = 0, True
@@ -685,10 +704,10 @@ class Keys(QObject):
 
     def others(self):
         """Were there keys or clicks that neither came from the app nor were meant for it?"""
-        return self.count > 0
+        return self.count > 0 or self.placed is not None and self.placed.moved
 
     def forget(self):
-        self.count = 0
+        self.count, self.placed = 0, None
 
     def finger(self):
         """Should the next keys wait? A finger on the screen may be about to move the cursor, or Ctrl has only just come."""
@@ -719,7 +738,9 @@ class Keys(QObject):
         """Writes into the window in use, if it is still this one."""
         field = self.x.text_field(window)
         if field:
-            return Placed(field, erase, text)
+            last = self.placed
+            self.placed = Placed(field, erase, text, last.at if last is not None and last.field == field else None)
+            return self.placed
         self.piece = Piece(window, erase, text)
         press([event for _ in range(erase) for event in ((BACKSPACE, 0, False), (BACKSPACE, 0, True))]
               + [(0, unit, up) for unit in self.piece.units for up in (False, True)], OURS)

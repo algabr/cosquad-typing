@@ -396,7 +396,7 @@ def typing_and_clicking():
     n = len(d.events())
     x, y, width, height = geometry(w)
     r = d.dictate("en2.wav", during=once(text, lambda: click(x + width / 2, y + height / 2)), at=5)
-    kept = next((e[2] for e in d.events()[:n - 1:-1] if e[1] == "keep" and e[2]), None)
+    kept = next((e[2] for e in d.events()[n:] if e[1] == "keep" and e[2]), None)
     assert kept, f"the app didn't notice the click; the last events: {d.events()[-6:]}"
     # a click under the text can put the cursor into the middle of it
     whole = lambda line: any(line.startswith(kept[:i]) and line.rstrip().endswith(kept[i:].rstrip()) for i in range(len(kept) + 1))
@@ -597,6 +597,27 @@ def stop_while_deleting(late=False):
         held = [e for e in d.events()[n:] if e[1] == "held back"]
         assert len(held) < 2, f"the app went on sending right after Ctrl, {len(held)} times: {held}"
     return f"{hits} of 5 hit a deletion"
+
+
+def race(how):
+    """Ctrl or a click at the very moment when a text is on its way, many times."""
+    def test():
+        d = Desk("fast", start=False)
+        window, text = d.notepad()
+        field = child(window, "Edit", "RichEditD2DPT", "RICHEDIT50W")
+        if (how == "click") != (kind(field) == "RichEditD2DPT"):
+            return "skipped: this Notepad gets its text in another way"
+        x, y, width, height = geometry(field)
+        point(x + 30, y + 10)
+        p = sp.run([PYTHON, "-B", os.path.join(HERE, "race_windows.py"), how, str(window), str(field)], capture_output=True, text=True, encoding="utf-8",
+                   env={**os.environ, "APP": APP}, timeout=200)
+        assert p.stdout.strip(), f"it ended with {p.returncode}: {p.stderr[-1500:]}"
+        out = json.loads(p.stdout.strip().splitlines()[-1])
+        now = out["now"]
+        assert now["hits"] >= 5, f"too few at the right moment, so this has tested nothing: {out}"
+        assert not now["wrong"], out
+        return json.dumps(out)[:700]
+    return test
 
 
 def held_key():
@@ -1234,7 +1255,7 @@ TESTS = {
     "terminal-app": terminal_app, **{f"{b}-{s}": browser(b, s) for b in BROWSERS for s in ("fast", "careful")},
     "several-sentences": several_sentences, "typing-and-clicking": typing_and_clicking, "typing-all-the-time": typing_all_the_time,
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
-    "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "stop-with-late-ctrl": lambda: stop_while_deleting(True), "held-key": held_key, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
+    "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "stop-with-late-ctrl": lambda: stop_while_deleting(True), "held-key": held_key, "race-ctrl": race("ctrl"), "race-click": race("click"), "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
     "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "microphone-hangs": microphone_hangs,
     "left-out": left_out, "quick-taps": quick_taps, **{f"finger-{name}": finger(name) for name in ("notepad", *BROWSERS)}, "text-direction": text_direction,
