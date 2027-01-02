@@ -124,9 +124,9 @@ class PlayedFiles(v.Recorder):
         log("listens")
         super().start()
 
-    def _record(self):
-        place, sound, began, sent = os.environ["TEST_SOUND"], b"", time.monotonic(), 0
-        while self.end_at is None or time.monotonic() < self.end_at:
+    def _record(self, take):
+        place, sound, began, sent, hangs = os.environ["TEST_SOUND"], b"", time.monotonic(), 0, False
+        while take.end_at is None or time.monotonic() < take.end_at:
             if os.path.exists(place):
                 try:
                     with open(place, encoding="utf-8") as f:
@@ -136,13 +136,17 @@ class PlayedFiles(v.Recorder):
                     continue
                 if files == ["broken"]:
                     raise OSError("a fault that nobody has thought of")
-                for file in files:
+                hangs = files[0] == "hangs"
+                for file in files[hangs:]:
                     with wave.open(file) as f:
                         sound += f.readframes(f.getnframes())
             time.sleep(0.02)
             while (time.monotonic() - began) * 32000 > sent + self.PIECE:
-                self.audio.emit(sound[:self.PIECE].ljust(self.PIECE, b"\0"))
+                self.heard.emit(take, sound[:self.PIECE].ljust(self.PIECE, b"\0"))
                 sound, sent = sound[self.PIECE:], sent + self.PIECE
+        if hangs:  # as a driver that never comes back
+            log("hangs")
+            time.sleep(600)
         return ""
 
 
@@ -172,6 +176,25 @@ class Beats(v.QTimer):
         self.timeout.connect(self._beat)
         self.start()
         threading.Thread(target=self._watch, daemon=True).start()
+        threading.Thread(target=self._ask, args=(panel.touches,), daemon=True).start()
+
+    def _ask(self, keys):
+        """Does the thread of the keyboard hook answer?"""
+        thread = next(t.ident for t in threading.enumerate() if t.name == "keys")
+        log("keys thread", keys.thread)
+        while True:
+            time.sleep(0.2)
+            done, began = threading.Event(), time.monotonic()
+            keys.work.put(done.set)
+            v.windows.user32.PostThreadMessageW(keys.thread, keys.CALL, 0, 0)
+            if not done.wait(1):
+                frame, places = sys._current_frames().get(thread), []
+                while frame and len(places) < 6:
+                    places.append(f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno} {frame.f_code.co_name}")
+                    frame = frame.f_back
+                log("keys stuck", " < ".join(places) or "the thread has ended")
+                done.wait(60)
+                log("keys stuck", "for", round(time.monotonic() - began, 1))
 
     def _beat(self):
         self.at = time.monotonic()
@@ -204,6 +227,70 @@ if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
         return keep_back(self, k, up)
 
     v.windows.Keys._keep_back = lose
+if v.WINDOWS:
+    passes = v.windows.Keys._pass
+
+    def passing(self, *key):
+        p = self.piece
+        before = p is None or p.stopped
+        hidden = passes(self, *key)
+        if not before and p.stopped:
+            log("held back", p.passed, p.total)
+        return hidden
+
+    v.windows.Keys._pass = passing
+if v.WINDOWS and os.environ.get("LEAVE_OUT"):
+    sees, pieces = v.windows.Keys._keep_back, {}
+
+    def leave_out(self, k, up):
+        """As if Windows had left out the hook for one key of each text: its press, its end, or the very last one."""
+        p = self.piece
+        if k.flags & 0x10 and k.extra & 0xFFFFFFFF == v.windows.OURS and p is not None:
+            number, count = pieces.setdefault(id(p), [len(pieces), 0])
+            pieces[id(p)][1] += 1
+            # Not while the app is holding the rest back: such a key would reach the window, and the app can't know what it did there.
+            if not p.stopped and count == (p.total // 4 * 2, p.total // 4 * 2 + 1, p.total - 1)[number % 3]:
+                log("left out", count, p.total)
+                return False
+        return sees(self, k, up)
+
+    v.windows.Keys._keep_back = leave_out
+if v.WINDOWS and os.environ.get("LATE_STATE"):
+    notices, knows, came = v.windows.Keys._keep_back, v.windows.System.modifiers_down, [0.0]
+
+    def notice(self, k, up):
+        if not k.flags & 0x10 or k.extra & 0xFFFFFF00 != v.windows.OURS & 0xFFFFFF00:
+            if k.vk in v.windows.MODIFIERS and not up and not knows(self.x):
+                came[0] = time.monotonic()
+        return notices(self, k, up)
+
+    def know(self):
+        """As if Windows told of Ctrl, Shift and Alt only a moment after the hook has seen them. It does so, but for a shorter time."""
+        return time.monotonic() - came[0] > 0.03 and knows(self)
+
+    v.windows.Keys._keep_back, v.windows.System.modifiers_down = notice, know
+if v.WINDOWS and os.environ.get("LOG_KEYS"):
+    see = v.windows.Keys._keep_back
+
+    def seen(self, k, up):
+        """Logs the keys that don't come from the app."""
+        mine, before = k.flags & 0x10 and k.extra & 0xFFFFFF00 == v.windows.OURS & 0xFFFFFF00, (self._mask(), self.down_at, self.active)
+        hidden = see(self, k, up)
+        if not mine:
+            log("key", hex(k.vk), "up" if up else "down", hex(k.flags), "kept back" if hidden else "", "modifiers, pressed at and active:", *before)
+        return hidden
+
+    v.windows.Keys._keep_back = seen
+if v.WINDOWS and hasattr(v.windows, "Hands"):
+    look = v.windows.Hands.moved_cursor
+
+    def looked(self, tell):
+        waited, moved = self.waiting, []
+        look(self, lambda: (tell(), moved.append(True)))
+        if waited and not self.waiting:
+            log("finger", "moved the cursor" if moved else "was on the bar")
+
+    v.windows.Hands.moved_cursor = looked
 if v.WINDOWS:
     begin = v.Panel.__init__
 

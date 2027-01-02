@@ -247,6 +247,69 @@ def button(flag):
     send(e)
 
 
+def quick_tap(x, y, right=False):
+    """As on a touchpad: the button is down for no time at all."""
+    point(x, y)
+    events = Input(type=0), Input(type=0)
+    for e, flag in zip(events, (8, 16) if right else (2, 4)):
+        e.u.mouse = MouseInput(0, 0, 0, flag, 0, 0)
+    send(*events)
+
+
+class PointerInfo(ctypes.Structure):
+    _fields_ = [("type", w.DWORD), ("id", w.DWORD), ("frame", w.DWORD), ("flags", w.DWORD), ("device", P), ("target", P),
+                *((name, w.POINT) for name in ("at", "fine", "raw", "fine_raw")), ("time", w.DWORD), ("count", w.DWORD), ("data", ctypes.c_int),
+                ("keys", w.DWORD), ("clock", ctypes.c_uint64), ("change", ctypes.c_int)]
+
+
+class TouchInfo(ctypes.Structure):
+    _fields_ = [("pointer", PointerInfo), ("flags", w.DWORD), ("mask", w.DWORD), ("area", w.RECT), ("area_raw", w.RECT), ("turned", w.DWORD), ("pressure", w.DWORD)]
+
+
+class PenInfo(ctypes.Structure):
+    _fields_ = [("pointer", PointerInfo), ("flags", w.DWORD), ("mask", w.DWORD), ("pressure", w.DWORD), ("turned", w.DWORD), ("tilt_x", ctypes.c_int),
+                ("tilt_y", ctypes.c_int)]
+
+
+class AnyPointer(ctypes.Union):
+    _fields_ = [("touch", TouchInfo), ("pen", PenInfo)]
+
+
+class PointerType(ctypes.Structure):
+    _fields_ = [("type", w.DWORD), ("u", AnyPointer)]
+
+
+class Finger:
+    """A finger or a pen on the screen, as far as Windows can tell."""
+
+    device = {}
+
+    def __init__(self, pen=False):
+        self.kind = 3 if pen else 2
+        if self.kind not in self.device:
+            user32.CreateSyntheticPointerDevice.restype = P
+            self.device[self.kind] = P(user32.CreateSyntheticPointerDevice(self.kind, 1, 3))  # without the circles that Windows draws
+            assert self.device[self.kind], f"no such device: {ctypes.get_last_error()}"
+
+    def _is(self, x, y, flags):
+        info = PointerType(type=self.kind)
+        side = info.u.pen if self.kind == 3 else info.u.touch
+        side.pointer = PointerInfo(type=self.kind, flags=flags, at=w.POINT(round(x * SCALE), round(y * SCALE)))
+        assert user32.InjectSyntheticPointerInput(self.device[self.kind], ctypes.byref(info), 1), f"no touch: {ctypes.get_last_error()}"
+        time.sleep(0.02)
+
+    def above(self, x, y, seconds):
+        """Only for a pen."""
+        for _ in range(round(seconds / 0.02)):
+            self._is(x, y, 0x20000 | 2)  # a new place, in range
+
+    def tap(self, x, y, seconds=0.08):
+        self._is(x, y, 0x10000 | 2 | 4)  # down, in range, in contact
+        for _ in range(round(seconds / 0.02)):
+            self._is(x, y, 0x20000 | 2 | 4)
+        self._is(x, y, 0x40000 | (2 if self.kind == 3 else 0))  # up
+
+
 def click(x, y, right=False):
     point(x, y)
     button(8 if right else 2)
@@ -573,8 +636,8 @@ class Desk:
         assert self.wait("start" if REAL_MICROPHONE else "listens", after, 5), f"it doesn't record; the last events: {self.events()[-3:]}"
         time.sleep(0.3 if REAL_MICROPHONE else 0)
 
-    def play(self, *clips):
-        """Speaks the clips, one after the other."""
+    def play(self, *clips, first=()):
+        """Speaks the clips, one after the other. `first` is for the microphone: what it should do."""
         clips = [c if os.path.isabs(c) else os.path.join(CLIPS, c) for c in clips]
         seconds = 0
         for clip in clips:
@@ -585,7 +648,7 @@ class Desk:
                                              for c in clips], daemon=True).start()
             return Playing(seconds + 0.6)
         with open(self.sound + ".new", "w", encoding="utf-8") as f:
-            f.write("\n".join(clips))
+            f.write("\n".join([*first, *clips]))
         os.replace(self.sound + ".new", self.sound)
         return Playing(seconds + 0.2)
 
@@ -617,11 +680,14 @@ class Desk:
         return {"text": written[3], "problem": written[2], "live": sum(e[0] < stopped for e in changes),
                 "erased": sum(e[2] for e in changes), "wait": round(written[0] - stopped, 2), "said": self.said(n)}
 
+    def place(self, name):
+        """Where a button of the bar is."""
+        x, y, width, height = geometry(self.bar)
+        return x + width - {"right": 20, "left": 58, "language": 123, "logo": width - 23}[name], y + height - 23
+
     def button(self, name):
         """Clicks a button of the bar."""
-        x, y, width, height = geometry(self.bar)
-        right = {"right": 20, "left": 58, "language": 123, "logo": width - 23}[name]
-        click(x + width - right, y + height - 23)
+        click(*self.place(name))
         time.sleep(0.2)
 
     def settings(self, name="Cosquad Typing settings"):

@@ -120,7 +120,7 @@ jobs:
         shell: pwsh
         run: |
           $first = @{"1" = "app-language"; "2" = "languages"}["${{ matrix.part }}"]  # slow only on a computer that hasn't shown these letters yet
-          python -B tests\test_windows.py (@($first) + @("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome") * 2)
+          python -B tests\test_windows.py (@($first) + @("stop-while-deleting", "chrome-fast", "lost-release", "lost-release-f9", "control-meanwhile", "small-shape", "text-direction", "powershell", "welcome", "quick-taps", "left-out", "finger-edge", "race-ctrl", "race-click", "typing-and-clicking") * 2)
       - name: Tests with everything shown at 150 %, as on many laptops
         if: matrix.microphone == 'large'
         shell: pwsh
