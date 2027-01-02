@@ -1,4 +1,4 @@
-# A trial: what may a program do on GitHub's Macs? It publishes nothing.
+# Tries the app on GitHub's Macs. It publishes nothing.
 name: Mac
 on:
   push:
@@ -10,14 +10,14 @@ concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  trial:
+  test:
     strategy:
       fail-fast: false
       matrix:
         on: [macos-15, macos-15-intel, macos-26, macos-26-intel, xcode-27]
     name: ${{ matrix.on }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       MODELS: /tmp/models
       PICTURES: /tmp/pictures
@@ -33,8 +33,18 @@ jobs:
       - run: packaging/get-models.sh
       - run: cd engine && cargo build --release --locked
       - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q PyQt6==6.11.0 PyQt6-Qt6==6.11.2
-      - name: The trial
-        run: mkdir -p $PICTURES && /tmp/py/bin/python -B trial/mac_trial.py
+      - run: /tmp/py/bin/python -B tests/test_mac.py --get
+      - name: Tests
+        run: mkdir -p $PICTURES && /tmp/py/bin/python -B tests/test_mac.py
+      - name: Tests with the microphone
+        if: always()
+        env:
+          MICROPHONE: real
+        run: |
+          brew install -q switchaudio-osx && brew install -q --cask blackhole-2ch && sudo killall coreaudiod
+          for i in $(seq 40); do SwitchAudioSource -a | grep -q BlackHole && break; sleep 1; done
+          SwitchAudioSource -t input -s "BlackHole 2ch" && SwitchAudioSource -t output -s "BlackHole 2ch"
+          /tmp/py/bin/python -B tests/test_mac.py safari-fast textedit-careful
       - uses: actions/upload-artifact@v7
         if: always()
         with:

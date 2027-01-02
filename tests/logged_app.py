@@ -69,7 +69,7 @@ if v.WINDOWS:
         NAMES = {0x201: "down", 0x202: "up", 0x203: "double", 0xA1: "down outside", 0x21: "activate?", 0x215: "capture lost"}
 
         def nativeEventFilter(self, kind, message):
-            m = v.windows.w.MSG.from_address(int(message))
+            m = v.system.w.MSG.from_address(int(message))
             LAST.append((time.monotonic(), hex(m.message), m.hWnd, m.lParam))
             if m.message in self.NAMES:
                 log("windows says", self.NAMES[m.message], m.hWnd, m.pt.x, m.pt.y)
@@ -111,7 +111,7 @@ def break_connection(*_):
 
 
 class PlayedFiles(v.Recorder):
-    """A microphone that hears the files named in the file TEST_SOUND, on Windows."""
+    """A microphone that hears the files named in the file TEST_SOUND, on Windows and the Mac."""
 
     def start(self):
         for _ in range(50):
@@ -151,7 +151,7 @@ class PlayedFiles(v.Recorder):
 
 
 class Front(v.QTimer):
-    """Logs which window is in use, on Windows."""
+    """Logs which window is in use, on Windows and the Mac."""
 
     def __init__(self, panel):
         super().__init__(panel, interval=20)
@@ -186,7 +186,7 @@ class Beats(v.QTimer):
             time.sleep(0.2)
             done, began = threading.Event(), time.monotonic()
             keys.work.put(done.set)
-            v.windows.user32.PostThreadMessageW(keys.thread, keys.CALL, 0, 0)
+            v.system.user32.PostThreadMessageW(keys.thread, keys.CALL, 0, 0)
             if not done.wait(1):
                 frame, places = sys._current_frames().get(thread), []
                 while frame and len(places) < 6:
@@ -217,7 +217,7 @@ class Beats(v.QTimer):
 
 
 if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
-    keep_back = v.windows.Keys._keep_back
+    keep_back = v.system.Keys._keep_back
 
     def lose(self, k, up):
         """As if Windows had left out the hook when the shortcut is let go."""
@@ -226,9 +226,9 @@ if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
             return False
         return keep_back(self, k, up)
 
-    v.windows.Keys._keep_back = lose
-if v.WINDOWS:
-    passes = v.windows.Keys._pass
+    v.system.Keys._keep_back = lose
+if v.system:
+    passes = v.system.Keys._pass
 
     def passing(self, *key):
         p = self.piece
@@ -238,14 +238,14 @@ if v.WINDOWS:
             log("held back", p.passed, p.total)
         return hidden
 
-    v.windows.Keys._pass = passing
+    v.system.Keys._pass = passing
 if v.WINDOWS and os.environ.get("LEAVE_OUT"):
-    sees, pieces = v.windows.Keys._keep_back, {}
+    sees, pieces = v.system.Keys._keep_back, {}
 
     def leave_out(self, k, up):
         """As if Windows had left out the hook for one key of each text: its press, its end, or the very last one."""
         p = self.piece
-        if k.flags & 0x10 and k.extra & 0xFFFFFFFF == v.windows.OURS and p is not None:
+        if k.flags & 0x10 and k.extra & 0xFFFFFFFF == v.system.OURS and p is not None:
             number, count = pieces.setdefault(id(p), [len(pieces), 0])
             pieces[id(p)][1] += 1
             # Not while the app is holding the rest back: such a key would reach the window, and the app can't know what it did there.
@@ -254,13 +254,13 @@ if v.WINDOWS and os.environ.get("LEAVE_OUT"):
                 return False
         return sees(self, k, up)
 
-    v.windows.Keys._keep_back = leave_out
+    v.system.Keys._keep_back = leave_out
 if v.WINDOWS and os.environ.get("LATE_STATE"):
-    notices, knows, came = v.windows.Keys._keep_back, v.windows.System.modifiers_down, [0.0]
+    notices, knows, came = v.system.Keys._keep_back, v.system.System.modifiers_down, [0.0]
 
     def notice(self, k, up):
-        if not k.flags & 0x10 or k.extra & 0xFFFFFF00 != v.windows.OURS & 0xFFFFFF00:
-            if k.vk in v.windows.MODIFIERS and not up and not knows(self.x):
+        if not k.flags & 0x10 or k.extra & 0xFFFFFF00 != v.system.OURS & 0xFFFFFF00:
+            if k.vk in v.system.MODIFIERS and not up and not knows(self.x):
                 came[0] = time.monotonic()
         return notices(self, k, up)
 
@@ -268,21 +268,21 @@ if v.WINDOWS and os.environ.get("LATE_STATE"):
         """As if Windows told of Ctrl, Shift and Alt only a moment after the hook has seen them. It does so, but for a shorter time."""
         return time.monotonic() - came[0] > 0.03 and knows(self)
 
-    v.windows.Keys._keep_back, v.windows.System.modifiers_down = notice, know
+    v.system.Keys._keep_back, v.system.System.modifiers_down = notice, know
 if v.WINDOWS and os.environ.get("LOG_KEYS"):
-    see = v.windows.Keys._keep_back
+    see = v.system.Keys._keep_back
 
     def seen(self, k, up):
         """Logs the keys that don't come from the app."""
-        mine, before = k.flags & 0x10 and k.extra & 0xFFFFFF00 == v.windows.OURS & 0xFFFFFF00, (self._mask(), self.down_at, self.active)
+        mine, before = k.flags & 0x10 and k.extra & 0xFFFFFF00 == v.system.OURS & 0xFFFFFF00, (self._mask(), self.down_at, self.active)
         hidden = see(self, k, up)
         if not mine:
             log("key", hex(k.vk), "up" if up else "down", hex(k.flags), "kept back" if hidden else "", "modifiers, pressed at and active:", *before)
         return hidden
 
-    v.windows.Keys._keep_back = seen
-if v.WINDOWS and hasattr(v.windows, "Hands"):
-    look = v.windows.Hands.moved_cursor
+    v.system.Keys._keep_back = seen
+if v.WINDOWS and hasattr(v.system, "Hands"):
+    look = v.system.Hands.moved_cursor
 
     def looked(self, tell):
         waited, moved = self.waiting, []
@@ -290,7 +290,15 @@ if v.WINDOWS and hasattr(v.windows, "Hands"):
         if waited and not self.waiting:
             log("finger", "moved the cursor" if moved else "was on the bar")
 
-    v.windows.Hands.moved_cursor = looked
+    v.system.Hands.moved_cursor = looked
+if v.MAC:
+    begin_on_mac = v.Panel.__init__
+
+    def watched_on_mac(self, *args, **more):
+        begin_on_mac(self, *args, **more)
+        self.front = Front(self)
+
+    v.Panel.__init__ = watched_on_mac
 if v.WINDOWS:
     begin = v.Panel.__init__
 
