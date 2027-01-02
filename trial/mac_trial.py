@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import re
+import socketserver
 import struct
 import subprocess as sp
 import sys
@@ -79,7 +80,7 @@ def textedit():
     file = tempfile.mkdtemp() + "/trial.txt"
     open(file, "w").close()
     print(run("open", "-a", "TextEdit", file))
-    until(lambda: "TextEdit" in mac.front(), 15)
+    until(lambda: "TextEdit" in mac.front() and mac.focused()[1] == "AXTextArea", 60)
     type_into("TextEdit", lambda: mac.focused()[0])
 
 
@@ -89,8 +90,8 @@ def terminal():
         f.write(f"#!/bin/bash\nclear\nexport LC_ALL=en_US.UTF-8\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> {folder}/lines; done\n")
     os.chmod(folder + "/read.command", 0o755)
     print(run("open", "-a", "Terminal", folder + "/read.command"))
-    until(lambda: "Terminal" in mac.front(), 15)
-    time.sleep(2)
+    until(lambda: "Terminal" in mac.front() and mac.focused()[1] == "AXTextArea", 60)
+    time.sleep(3)
 
     def read():
         mac.key(36)
@@ -118,12 +119,21 @@ def browser(name, *args):
                 value[0] = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 self.send_response(200)
                 self.end_headers()
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+
+        class Server(http.server.ThreadingHTTPServer):
+            def server_bind(self):  # without looking for the computer's name in the network, which macOS asks the user about
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = "localhost", self.server_address[1]
+        server = Server(("127.0.0.1", 0), Page)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/"
+        if args:  # else macOS asks whether this app from the internet may be opened
+            run("sudo", "xattr", "-dr", "com.apple.quarantine", f"/Applications/{name}.app", seconds=90)
         print(run("open", "-a", name, url) if not args else run("open", "-na", name, "--args", *args, url))
-        until(lambda: name.split()[-1] in mac.front(), 20)
-        time.sleep(6)
+        until(lambda: name.split()[-1] in mac.front(), 40)
+        until(lambda: value[0] is not None or mac.write("-") or time.sleep(0.5), 40)  # until the page takes keys
+        mac.backspace(20)
+        until(lambda: value[0] == "", 5)
         type_into(name, lambda: value[0])
         run("pkill", "-x", name)
     return test
@@ -170,7 +180,11 @@ def keys_of_others():
 
 def bar():
     """A small bar over other windows that doesn't take the keys away from them, and a shortcut for all programs."""
-    p = sp.Popen([sys.executable, "-B", HERE + "/bar.py"], stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+    run("open", "-a", "TextEdit")
+    time.sleep(2)
+    print("in front before the bar:", mac.front())
+    p = sp.Popen([sys.executable, "-B", HERE + "/bar.py"], stdout=sp.PIPE, stderr=sp.STDOUT, text=True,
+                 env={**os.environ, "QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM": "1"})
     lines = []
     threading.Thread(target=lambda: [lines.append(x.strip()) for x in p.stdout], daemon=True).start()
     until(lambda: any("bar at" in x for x in lines), 20)
@@ -223,6 +237,9 @@ fprintf(f, "control other apps %d, post %d, hear %d, microphone %ld", AXIsProces
         print(service, run("sudo", "sqlite3", db, f"INSERT OR REPLACE INTO access VALUES('{service}','io.github.algabr.trial',0,2,0,1,NULL,NULL,NULL,'UNUSED',NULL,0,"
                            "1700000000,NULL,NULL,'UNUSED',1700000000);"))
     print("with rights:", ask())
+    print(run("sudo", "killall", "tccd"))
+    time.sleep(2)
+    print("with rights, asked anew:", ask())
 
 
 def speech():
@@ -263,9 +280,10 @@ def recognize(name, sound, seconds, code="en"):
 
 def microphone():
     """Records what is played, by way of a virtual sound card."""
+    print(run("brew", "install", "switchaudio-osx", seconds=300)[-100:])
     print(run("brew", "install", "--cask", "blackhole-2ch", seconds=300)[-300:])
     run("sudo", "killall", "coreaudiod")
-    time.sleep(4)
+    until(lambda: "BlackHole" in run("SwitchAudioSource", "-a"), 40)
     print("devices:", run("SwitchAudioSource", "-a").replace("\n", ", "))
     for kind in ("input", "output"):
         print(run("SwitchAudioSource", "-t", kind, "-s", "BlackHole 2ch"))

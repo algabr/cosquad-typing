@@ -16,6 +16,8 @@ button = QPushButton("Cosquad Typing")
 button.clicked.connect(lambda: print("clicked", flush=True))
 QHBoxLayout(bar).addWidget(button)
 bar.move(300, 120)
+window = mac.send(ctypes.c_void_p(int(bar.winId())), "window")
+mac.send(window, "setStyleMask:", mac.send(window, "styleMask", result=ctypes.c_ulong) | 1 << 7, types=(ctypes.c_ulong,))  # it takes no keys from others
 bar.show()
 
 
