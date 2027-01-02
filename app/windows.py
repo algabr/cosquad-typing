@@ -449,6 +449,7 @@ class Keys(QObject):
         self.last_at = self.repeats_after = 0  # when it came last, as it repeats while it is held, and after how many ms at most
         self.count = 0  # keys and clicks of the user
         self.presses = 0  # of the mouse, at the last look
+        self.modifier_at = 0.0  # when the user last pressed Ctrl, Shift, Alt or Windows
         self.writing = False
         self.piece = None
         self.hook = self.timer = self.hands = None
@@ -470,7 +471,8 @@ class Keys(QObject):
         ready.set()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == 0x312:  # WM_HOTKEY
-                self._begin(message.time, hidden=False)
+                if self.down_at is None or self._anew(message.time):
+                    self._begin(message.time, hidden=False)
             elif message.message == 0x113:  # WM_TIMER
                 self._look()
             elif message.message == 0xFF:  # WM_INPUT
@@ -496,18 +498,21 @@ class Keys(QObject):
         done.wait(5)
         return result[0]
 
-    def _watch(self):
-        """Sees all keys from now on."""
-        if self.hook:
+    def _watch(self, anew=False):
+        """Sees all keys from now on. With `anew` by a new hook, since Windows may have dropped the old one."""
+        if self.hook and not anew:
             return
         self.lifted = set()
         self.repeats_after = repeat_delay() + 150
-        self.hook = user32.SetWindowsHookExW(13, self._on_key, kernel32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
-        self.timer = user32.SetTimer(None, 0, self.LOOK, None)
+        # The old one goes last: a key that the user is holding mustn't get past both.
+        old, self.hook = self.hook, user32.SetWindowsHookExW(13, self._on_key, kernel32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
+        if old:
+            user32.UnhookWindowsHookEx(old)
+        self.timer = self.timer or user32.SetTimer(None, 0, self.LOOK, None)
         self.hands.watch(True)
 
     def _rest(self):
-        if self.hook:
+        if self.timer:
             user32.UnhookWindowsHookEx(self.hook)
             user32.KillTimer(None, self.timer)
             self.hook = self.timer = None
@@ -531,6 +536,15 @@ class Keys(QObject):
         self.hidden = hidden
         self._watch()
         self.pressed.emit()
+
+    def _anew(self, at):
+        """The shortcut comes while it is down. Is that a new press? A key that is held would have repeated before."""
+        anew = ctypes.c_int32(at - self.last_at).value > self.repeats_after  # the clock starts again after 49 days
+        if anew:
+            self._end(self.last_at)
+        else:
+            self.last_at = at
+        return anew
 
     def _end(self, at):
         held = (at - self.down_at) & 0xFFFFFFFF
@@ -559,14 +573,16 @@ class Keys(QObject):
             return self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
         if k.vk in MODIFIERS:
             self.lifted.discard(k.vk)
+            if not up:
+                self.modifier_at = time.monotonic()
             if not up and self.piece is not None:
                 self.piece.broken = True  # with Ctrl, its next keys would be commands; the rest is sent again later
             if not up and self.down_at is not None and self.hidden:
                 self._end(self.last_at)  # the shortcut is pressed anew, so it was let go: Windows leaves the hook out when it is late
             return False
         if self.keys and k.vk == self.keys[0] and self.active:
-            if self.down_at is not None and not up and self.hidden and (k.time - self.last_at) & 0xFFFFFFFF > self.repeats_after:
-                self._end(self.last_at)  # a key that is held would have repeated before: this is a new press
+            if self.down_at is not None and not up and self.hidden:
+                self._anew(k.time)
             if self.down_at is not None:
                 if not up:
                     self.last_at = k.time
@@ -598,7 +614,8 @@ class Keys(QObject):
             return p.hide
         p.through(number)
         if not up:
-            if not p.seen and self.x.modifiers_down():  # since the app has looked
+            # Since the app has looked. Windows itself only knows of it a moment after this hook.
+            if not p.seen and (self.x.modifiers_down() or time.monotonic() - self.modifier_at < 0.05):
                 p.broken = True
             if not p.stopped and p.whole() and (p.broken or self._clicks() or self.hands.waiting
                                                  or user32.GetForegroundWindow() != p.window):
@@ -656,8 +673,7 @@ class Keys(QObject):
         def begin():
             self._clicks()  # forgets the earlier ones
             self.count, self.writing = 0, True
-            self._rest()  # a new hook: Windows may have dropped the old one
-            self._watch()
+            self._watch(anew=True)
         self._do(begin)
 
     def stop(self):

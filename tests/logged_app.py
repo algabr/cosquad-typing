@@ -181,6 +181,7 @@ class Beats(v.QTimer):
     def _ask(self, keys):
         """Does the thread of the keyboard hook answer?"""
         thread = next(t.ident for t in threading.enumerate() if t.name == "keys")
+        log("keys thread", keys.thread)
         while True:
             time.sleep(0.2)
             done, began = threading.Event(), time.monotonic()
@@ -241,6 +242,20 @@ if v.WINDOWS and os.environ.get("LEAVE_OUT"):
         return sees(self, k, up)
 
     v.windows.Keys._keep_back = leave_out
+if v.WINDOWS and os.environ.get("LATE_STATE"):
+    notices, knows, came = v.windows.Keys._keep_back, v.windows.System.modifiers_down, [0.0]
+
+    def notice(self, k, up):
+        if not k.flags & 0x10 or k.extra & 0xFFFFFF00 != v.windows.OURS & 0xFFFFFF00:
+            if k.vk in v.windows.MODIFIERS and not up and not knows(self.x):
+                came[0] = time.monotonic()
+        return notices(self, k, up)
+
+    def know(self):
+        """As if Windows told of Ctrl, Shift and Alt only a moment after the hook has seen them. It does so, but for a shorter time."""
+        return time.monotonic() - came[0] > 0.03 and knows(self)
+
+    v.windows.Keys._keep_back, v.windows.System.modifiers_down = notice, know
 if v.WINDOWS and os.environ.get("LOG_KEYS"):
     see = v.windows.Keys._keep_back
 

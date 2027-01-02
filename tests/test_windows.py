@@ -567,7 +567,10 @@ def bar_buttons():
     assert "position" in d.conf(), d.conf()
 
 
-def stop_while_deleting():
+def stop_while_deleting(late=False):
+    """With `late`, Windows tells only a moment later that Ctrl is down. That happens, but rarely."""
+    if late:
+        os.environ["LATE_STATE"] = "1"
     d = Desk("fast", "language=en\n")
     _, text = d.notepad()
     hits = 0
@@ -592,6 +595,28 @@ def stop_while_deleting():
         time.sleep(0.3)
         same("the text a moment later", text(), wanted)
     return f"{hits} of 5 hit a deletion"
+
+
+def held_key():
+    """Windows may tell of the shortcut once more while it is held. That is no new press, so the recording goes on."""
+    d = Desk("fast", "language=en\n")
+    _, text = d.notepad()
+    thread = d.wait("keys thread")[2]
+
+    def again():
+        for _ in range(10):
+            assert user32.PostThreadMessageW(thread, 0x312, 1, 0), "the thread of the shortcut is gone"  # WM_HOTKEY
+            time.sleep(0.1)
+
+    for i in range(2):
+        n = len(d.events())
+        r = d.dictate("en.wav", hold=True, during=again, at=1)
+        fine(r, True)
+        same("recordings", sum(e[1] == "start" for e in d.events()[n:]), 1)
+        assert EN in r["text"] and r["text"].endswith("chemical is."), r["text"]
+        until(lambda: text() == r["text"] + " ", 3)
+        same("the text", text(), r["text"] + " ")
+        clear(text)
 
 
 def lost_release(shortcut, conf):
@@ -1207,7 +1232,7 @@ TESTS = {
     "terminal-app": terminal_app, **{f"{b}-{s}": browser(b, s) for b in BROWSERS for s in ("fast", "careful")},
     "several-sentences": several_sentences, "typing-and-clicking": typing_and_clicking, "typing-all-the-time": typing_all_the_time,
     "real-keyboard": real_keyboard, "finger-by-finger": finger_by_finger, "caps-lock": caps_lock, "changing-windows": changing_windows,
-    "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
+    "bar-buttons": bar_buttons, "stop-while-deleting": stop_while_deleting, "stop-with-late-ctrl": lambda: stop_while_deleting(True), "held-key": held_key, "control-meanwhile": control_meanwhile, "administrator": administrator, "settings": settings,
     "my-words": my_words, "app-language": app_language, "small-shape": small_shape, "welcome": welcome, "languages": languages,
     "from-the-internet": from_the_internet, "silence": silence, "microphone": microphone, "microphone-breaks": microphone_breaks, "microphone-hangs": microphone_hangs,
     "left-out": left_out, "quick-taps": quick_taps, **{f"finger-{name}": finger(name) for name in ("notepad", *BROWSERS)}, "text-direction": text_direction,
