@@ -2,13 +2,13 @@
 """Cosquad Typing: hold or tap a shortcut, or click a small bar, speak, and the text goes where your cursor is.
 
 Everything runs on this computer: pw-record hears the microphone, voice-engine recognizes the speech, and xdotool
-presses the keys that write the text. Recordings are never saved. Works on X11, with wayland.py on Wayland desktops and with
-windows.py on Windows.
+presses the keys that write the text. Recordings are never saved. Works on X11, with wayland.py on Wayland desktops, with
+windows.py on Windows and with mac.py on the Mac.
 """
 
 import sys
 
-WINDOWS = sys.platform == "win32"
+WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 if __name__ == "__main__" and sys.argv[1:] == ["--toggle"] and not WINDOWS:  # a shortcut of the desktop: answer before the big modules are loaded
     import os
     import socket
@@ -53,7 +53,11 @@ from texts import EXAMPLES, NAMES, later, texts, tr
 from wayland import Desktop, Held
 from languages import BASES, LANGUAGES, Library, find, megabytes, quality
 if WINDOWS:
-    import windows
+    import windows as system
+elif MAC:
+    import mac as system
+else:
+    system = None  # Linux: in this file and in wayland.py
 
 VERSION = "0.10.1"
 NAME = "Cosquad Typing"  # the same in every language
@@ -81,6 +85,8 @@ TERMINALS = {
     # on Windows
     "consolewindowclass", "cascadia_hosting_window_class", "windowsterminal", "mintty", "putty", "wezterm-gui", "hyper", "tabby",
     "virtualconsoleclass", "conemu", "conemu64", "mobaxterm",
+    # on the Mac
+    "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "io.alacritty", "co.zeit.hyper", "org.tabby",
 }
 # These paste with Shift+Insert. VS Code has both an editor and a terminal, and it works in both.
 OLD_TERMINALS = {"xterm", "uxterm", "urxvt", "rxvt", "st-256color"}
@@ -233,7 +239,7 @@ SHIFT, LOCK, CONTROL, ALT, NUMLOCK, SUPER = 1, 2, 4, 8, 16, 64
 
 def parse_shortcut(shortcut):
     """'Ctrl+Shift+Space' -> (modifier mask, X key name). Refuses keys that are needed for typing, copying or pasting."""
-    mods = {"ctrl": CONTROL, "control": CONTROL, "shift": SHIFT, "alt": ALT, "super": SUPER, "win": SUPER}
+    mods = {"ctrl": CONTROL, "control": CONTROL, "shift": SHIFT, "alt": ALT, "option": ALT, "super": SUPER, "win": SUPER, "cmd": SUPER}
     *names, key = [p.strip() for p in shortcut.split("+")]
     mask = 0
     for n in names:
@@ -1010,7 +1016,7 @@ class Writer(QObject):
 
 
 class Typist(Writer):
-    """Writes the text as keys, on Windows: there every program takes any letter as a key. The clipboard stays as it is."""
+    """Writes the text as keys, on Windows and the Mac: there every program takes any letter as a key. The clipboard stays as it is."""
 
     AT_ONCE = 30  # letters; between two pieces there is a moment for the window
 
@@ -1033,8 +1039,8 @@ class Typist(Writer):
     def bind(self):
         self.window = self.x.active_window()
         self.terminal = is_terminal(self.x.window_classes(self.window))
-        if self.window and self.x.protected(self.window):
-            self.blocked = tr("This window runs as administrator, and Windows lets no other app write in it. The text was copied instead.")
+        if self.window:
+            self.blocked = self.x.refusal(self.window)
         self.touches.start()
         return bool(self.window)
 
@@ -1390,8 +1396,8 @@ class Recorder(QObject):
             self.stopped.emit(tr("The microphone stopped. {why}", why=why[-60:]).strip())
 
 
-if WINDOWS:
-    Recorder = windows.Microphone
+if system:
+    Recorder = system.Microphone
 
 # ---------------------------------------------------------------- colours and drawing
 
@@ -1451,7 +1457,7 @@ class Theme(QObject):
     def style(self, template):
         if template is MENU_STYLE and texts.lang == "ar":
             template += "QMenu::indicator { subcontrol-position: right center; left: -6px; }"
-        mono = 'Consolas, "Segoe UI", "Segoe UI Symbol", "Microsoft YaHei UI"' if WINDOWS else "Consolas, monospace"
+        mono = 'Consolas, "Segoe UI", "Segoe UI Symbol", "Microsoft YaHei UI"' if WINDOWS else "Menlo" if MAC else "Consolas, monospace"
         return string.Template(template).substitute(THEMES[self.name], mono=mono)
 
     def choose(self, choice):
@@ -1459,7 +1465,7 @@ class Theme(QObject):
         self.follow()
 
     def follow(self):
-        if WINDOWS:  # also for the frames of the windows
+        if system:  # also for the frames of the windows
             schemes = Qt.ColorScheme
             QGuiApplication.styleHints().setColorScheme({"dark": schemes.Dark, "light": schemes.Light}.get(self.choice, schemes.Unknown))
         self.name = self.choice if self.choice in THEMES else "light" if desktop_is_light() else "dark"
@@ -1777,9 +1783,12 @@ def button(text, clicked, name="plain"):
 
 
 def without_focus(menu):
-    """For Windows, where Qt takes the focus to a pop-up. The cursor has to stay where the text should go, so the menu is a tool window."""
+    """For Windows and the Mac, where Qt takes the focus to a pop-up. The cursor has to stay where the text should go, so the menu is a tool window."""
     menu.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+    if MAC:
+        menu.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        system.keep_out_of_the_way(menu)
 
 
 def show_below(menu, widget):
@@ -1943,15 +1952,18 @@ class ShortcutButton(QPushButton):
         return super().event(e)
 
     def _key(self, e):
-        key = self.hotkey.x.key_name(e.nativeVirtualKey() if WINDOWS else e.nativeScanCode())
+        key = self.hotkey.x.key_name(e.nativeVirtualKey() if system else e.nativeScanCode())
         if not key or key.startswith(("Control_", "Shift_", "Alt_", "Super_", "Meta_", "Hyper_", "ISO_", "Caps_", "Num_", "Mode_")):
             return  # wait for the key that goes with it
         self._done()
         if key == "Escape":
             return
         held = e.modifiers()
-        names = [n for n, m in (("Ctrl", Qt.KeyboardModifier.ControlModifier), ("Alt", Qt.KeyboardModifier.AltModifier),
-                                ("Shift", Qt.KeyboardModifier.ShiftModifier), ("Win" if WINDOWS else "Super", Qt.KeyboardModifier.MetaModifier)) if held & m]
+        control, meta = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.MetaModifier
+        if MAC:  # Qt calls Command "Control" there, and the other way round
+            control, meta = meta, control
+        names = [n for n, m in (("Ctrl", control), ("Option" if MAC else "Alt", Qt.KeyboardModifier.AltModifier),
+                                ("Shift", Qt.KeyboardModifier.ShiftModifier), ("Win" if WINDOWS else "Cmd" if MAC else "Super", meta)) if held & m]
         self.chosen.emit("+".join([*names, key[0].upper() + key[1:] if len(key) == 1 or key == "space" else key]))
 
 
@@ -1970,6 +1982,40 @@ class Page(QWidget):
 
     def refresh(self):
         """Shows the settings as they are now."""
+
+
+class Permissions(Box):
+    """What the user has to allow on the Mac. It changes by itself as soon as they have."""
+
+    def __init__(self):
+        self.listen = button(tr("Allow"), self._ask_to_listen)
+        self.type = button(tr("Allow"), system.ask_to_type)
+        self.rows = Row(tr("Microphone"), " ", self.listen), Row(tr("Type into other apps"), " ", self.type)
+        super().__init__(*self.rows)
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.refresh)
+
+    @staticmethod
+    def _ask_to_listen():
+        if system.may_listen() == system.UNKNOWN:
+            system.ask_to_listen()
+        else:  # macOS asks only once
+            system.open_settings("Privacy_Microphone")
+
+    def showEvent(self, e):
+        self.refresh()
+        self.timer.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self.timer.stop()
+        super().hideEvent(e)
+
+    def refresh(self):
+        for row, allow, allowed, missing in ((self.rows[0], self.listen, system.may_listen() == system.ALLOWED, tr("Not allowed yet.")),
+                                             (self.rows[1], self.type, system.may_type(), tr("Not allowed yet: the text is only copied."))):
+            allow.setVisible(not allowed)
+            row.about.setText(tr("Allowed.") if allowed else missing)
 
 
 class GeneralPage(Page):
@@ -2011,6 +2057,8 @@ class GeneralPage(Page):
                 self.typing_row = Row(tr("Type into other apps"), " ", self.typing)
                 rows.append(self.typing_row)
         self.column.addWidget(Box(*rows))
+        if MAC:
+            self.column.addWidget(Permissions())
 
         both = QWidget()
         row = QHBoxLayout(both)
@@ -2027,7 +2075,7 @@ class GeneralPage(Page):
         self.shape = choices((("full", tr("Whole bar")), ("mini", tr("Logo")), ("hidden", tr("Nothing"))), panel.set_shape)
         self.colours = choices((("auto", tr("Automatic")), ("dark", tr("Dark")), ("light", tr("Light"))), panel.set_colours)
         self.column.addWidget(Box(
-            Row(tr("When I'm not recording, show"), tr("Click the icon next to the clock to hide or show it.") if WINDOWS else
+            Row(tr("When I'm not recording, show"), tr("Click the icon next to the clock to hide or show it.") if system else
                 tr("Click the icon in your panel to hide or show it."), self.shape),
             Row(tr("Colours"), tr("Automatic: as your desktop."), self.colours)))
         self.app_language = button("", self._show_app_languages)
@@ -2683,6 +2731,8 @@ class Welcome(QDialog):
         column.addWidget(self.box)
         self.result = label("", "title", wrap=True)
         column.addWidget(self.result)
+        if MAC:
+            column.addWidget(Permissions())
         column.addStretch(1)
         return page
 
@@ -2810,6 +2860,7 @@ class Panel(QWidget):
         self.desktop = desktop  # on Wayland
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setWindowTitle(NAME)
         self.settings = settings
         self.state = "idle"  # idle, recording, finishing
@@ -2855,8 +2906,8 @@ class Panel(QWidget):
         self.notice_timer.timeout.connect(lambda: self.say(""))
         self.tick = QTimer(self, interval=100)
         self.tick.timeout.connect(self._tick)
-        self.x = windows.System() if WINDOWS else X11()
-        self.follows = WINDOWS or bool(desktop)  # while it is dragged, the bar moves itself
+        self.x = system.System() if system else X11()
+        self.follows = bool(system or desktop)  # while it is dragged, the bar moves itself
         self.drag_timer = QTimer(self, interval=10)
         self.drag_timer.timeout.connect(self._follow_pointer)
         self.menu_timer = QTimer(self, interval=30)
@@ -2870,8 +2921,8 @@ class Panel(QWidget):
             desktop.changed.connect(self._desktop_changed)
             desktop.answered.connect(self._desktop_answered)
         else:
-            if WINDOWS:
-                self.hotkey = self.touches = windows.Keys(parse_shortcut)
+            if system:
+                self.hotkey = self.touches = system.Keys(parse_shortcut)
                 self.writer = Typist(self.x, self.touches)
                 for signal in (*(b.pressed for b in (self.logo, self.language, self.left, self.right)), self.languages_menu.triggered):
                     signal.connect(self.touches.on_bar)
@@ -2963,7 +3014,7 @@ class Panel(QWidget):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu, self.languages_menu = QMenu(self), QMenu(self)
         self.menu.aboutToShow.connect(self._fill_menu)
-        if WINDOWS:
+        if system:
             for menu in (self.menu, self.languages_menu):
                 without_focus(menu)
                 menu.triggered.connect(menu.close)
@@ -3145,7 +3196,7 @@ class Panel(QWidget):
             self.settings.setValue("position", self.spot)
 
     def mousePressEvent(self, e):
-        if WINDOWS:
+        if system:
             self.touches.on_bar()
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag(e.position().toPoint(), e.globalPosition().toPoint())
@@ -3175,7 +3226,7 @@ class Panel(QWidget):
         self.settings.setValue("bar", shape)
         self.changed.emit()
         if shape == "hidden":
-            self.say(tr("The bar now shows only while you record. Click its icon next to the clock to bring it back.") if WINDOWS else
+            self.say(tr("The bar now shows only while you record. Click its icon next to the clock to bring it back.") if system else
                      tr("The bar now shows only while you record. Click its icon in your panel to bring it back."), 4)
         else:
             self._fit()
@@ -3257,7 +3308,7 @@ class Panel(QWidget):
     def show_languages(self, widget):
         """The menu of the user's languages, next to the button."""
         menu, choice = self.languages_menu, self._choice()
-        if WINDOWS:
+        if system:
             without_focus(menu) if widget is self.language else menu.setWindowFlags(Qt.WindowType.Popup)  # for the keyboard
         menu.clear()
         ready = [code for code, _ in self.engine.languages]
@@ -3331,7 +3382,7 @@ class Panel(QWidget):
             group.addAction(a)
             styles.addAction(a)
         recent = self.menu.addMenu(tr("Copy a recent text"))
-        if WINDOWS:
+        if system:
             for menu in (styles, recent):
                 without_focus(menu)
                 menu.triggered.connect(self.menu.close)  # closes both
@@ -3373,6 +3424,8 @@ class Panel(QWidget):
         self.window_open.show()
         self.window_open.raise_()
         self.window_open.activateWindow()
+        if MAC:
+            system.come_forward()
 
     def open_welcome(self, step=0):
         if self.welcome is None:
@@ -3381,6 +3434,8 @@ class Panel(QWidget):
         self.welcome.show()
         self.welcome.raise_()
         self.welcome.activateWindow()
+        if MAC:
+            system.come_forward()
 
     def change_shortcut(self, shortcut):
         """Returns why it can't be used, or None."""
@@ -3628,7 +3683,7 @@ class Panel(QWidget):
         p = self.engine.process
         if p is not None and p.state() != QProcess.ProcessState.NotRunning:
             p.blockSignals(True)
-            if WINDOWS:
+            if system:
                 p.closeWriteChannel()  # it ends by itself
             else:
                 p.terminate()
@@ -3675,8 +3730,8 @@ def start_at_login(on):
         os.remove(AUTOSTART)
 
 
-if WINDOWS:
-    starts_at_login, start_at_login = windows.starts_at_login, windows.start_at_login
+if system:
+    starts_at_login, start_at_login = system.starts_at_login, system.start_at_login
 
 
 class OldName:
@@ -3736,8 +3791,8 @@ def main():
             parse_shortcut(args.shortcut)
         except ValueError as e:
             parser.error(str(e))
-    if WINDOWS:
-        windows.begin()
+    if system:
+        system.begin()
     else:
         if not os.environ.get("DISPLAY"):
             sys.exit("Cosquad Typing needs a desktop: start it from your desktop session. On Wayland, it needs XWayland too.")
@@ -3750,7 +3805,9 @@ def main():
                           "Nirmala UI", "Leelawadee UI", "Malgun Gothic", "Myanmar Text", "Ebrima"])  # India; Thai, Lao and Khmer; Korean; Burmese; Amharic
         app.setFont(font)
     app.setStyle("Fusion")  # the same on every desktop
-    if not WINDOWS:
+    if MAC:
+        system.settle()
+    if not system:
         X11.setup()  # after Qt, which installs an X error handler of its own
     app.setApplicationName("cosquad-typing")
     app.setDesktopFileName("cosquad-typing")
@@ -3774,8 +3831,8 @@ def main():
     server.listen(name)
 
     moved = False
-    if WINDOWS:
-        settings = QSettings(os.path.join(windows.FOLDER, "settings.ini"), QSettings.Format.IniFormat)
+    if system:
+        settings = QSettings(os.path.join(system.FOLDER, "settings.ini"), QSettings.Format.IniFormat)
     else:
         OldName.stop()
         moved = OldName.move()
@@ -3817,8 +3874,8 @@ def main():
     tick = QTimer(interval=1000)  # also lets Python see those signals
     # A lost connection to the Wayland desktop can't be mended: start again, unless that has just happened.
     lost = lambda: desktop is not None and desktop.wire.closed and time.monotonic() - started > 30
-    # On Windows the installer ends the app before it changes it.
-    again = lambda: not WINDOWS and (updated.check() or lost()) and panel.can_restart()
+    # On Windows the installer ends the app before it changes it, and on the Mac the user does.
+    again = lambda: not system and (updated.check() or lost()) and panel.can_restart()
     tick.timeout.connect(lambda: app.exit(RESTART) if again() else None)
     tick.start()
     if hasattr(app.styleHints(), "colorSchemeChanged"):  # since Qt 6.5

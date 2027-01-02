@@ -189,6 +189,8 @@ class Library(QObject):
         self.settings = settings
         if sys.platform == "win32":
             own = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Cosquad Typing")
+        elif sys.platform == "darwin":
+            own = os.path.expanduser("~/Library/Application Support/Cosquad Typing")
         else:
             own = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "cosquad-typing")
         self.folder = folder or os.path.join(own, "languages")
