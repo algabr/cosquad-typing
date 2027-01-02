@@ -573,7 +573,7 @@ class Keys(QObject):
             return self._pass(k.extra & 0xFFFFFFFF, k.extra >> 32, up)
         if k.vk in MODIFIERS:
             self.lifted.discard(k.vk)
-            if not up:
+            if not up and not is_down(k.vk):  # not when it repeats while it is held
                 self.modifier_at = time.monotonic()
             if not up and self.piece is not None:
                 self.piece.broken = True  # with Ctrl, its next keys would be commands; the rest is sent again later
@@ -615,7 +615,7 @@ class Keys(QObject):
         p.through(number)
         if not up:
             # Since the app has looked. Windows itself only knows of it a moment after this hook.
-            if not p.seen and (self.x.modifiers_down() or time.monotonic() - self.modifier_at < 0.05):
+            if not p.seen and (self.x.modifiers_down() or self._just_pressed()):
                 p.broken = True
             if not p.stopped and p.whole() and (p.broken or self._clicks() or self.hands.waiting
                                                  or user32.GetForegroundWindow() != p.window):
@@ -624,6 +624,10 @@ class Keys(QObject):
             p.passed += not p.stopped
         p.seen += 1
         return p.hide
+
+    def _just_pressed(self):
+        """Has the user pressed Ctrl, Shift, Alt or Windows so recently that Windows itself may not tell of it yet?"""
+        return time.monotonic() - self.modifier_at < 0.05
 
     # ---- the shortcut
 
@@ -687,8 +691,8 @@ class Keys(QObject):
         self.count = 0
 
     def finger(self):
-        """Is there a finger on the screen that may be about to move the cursor?"""
-        return self.hands.waiting
+        """Should the next keys wait? A finger on the screen may be about to move the cursor, or Ctrl has only just come."""
+        return self.hands.waiting or self._just_pressed()
 
     def on_bar(self):
         """The bar was pressed. If that was by a finger, it doesn't move the cursor."""

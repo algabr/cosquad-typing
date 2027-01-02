@@ -227,6 +227,18 @@ if v.WINDOWS and os.environ.get("LOSE_RELEASES"):
         return keep_back(self, k, up)
 
     v.windows.Keys._keep_back = lose
+if v.WINDOWS:
+    passes = v.windows.Keys._pass
+
+    def passing(self, *key):
+        p = self.piece
+        before = p is None or p.stopped
+        hidden = passes(self, *key)
+        if not before and p.stopped:
+            log("held back", p.passed, p.total)
+        return hidden
+
+    v.windows.Keys._pass = passing
 if v.WINDOWS and os.environ.get("LEAVE_OUT"):
     sees, pieces = v.windows.Keys._keep_back, {}
 
@@ -236,7 +248,8 @@ if v.WINDOWS and os.environ.get("LEAVE_OUT"):
         if k.flags & 0x10 and k.extra & 0xFFFFFFFF == v.windows.OURS and p is not None:
             number, count = pieces.setdefault(id(p), [len(pieces), 0])
             pieces[id(p)][1] += 1
-            if count == (p.total // 4 * 2, p.total // 4 * 2 + 1, p.total - 1)[number % 3]:
+            # Not while the app is holding the rest back: such a key would reach the window, and the app can't know what it did there.
+            if not p.stopped and count == (p.total // 4 * 2, p.total // 4 * 2 + 1, p.total - 1)[number % 3]:
                 log("left out", count, p.total)
                 return False
         return sees(self, k, up)

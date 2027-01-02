@@ -594,6 +594,8 @@ def stop_while_deleting(late=False):
         same("the text", text(), wanted)
         time.sleep(0.3)
         same("the text a moment later", text(), wanted)
+        held = [e for e in d.events()[n:] if e[1] == "held back"]
+        assert len(held) < 2, f"the app went on sending right after Ctrl, {len(held)} times: {held}"
     return f"{hits} of 5 hit a deletion"
 
 
