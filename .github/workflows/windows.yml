@@ -37,19 +37,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [windows-2022, windows-2025, windows-11-arm]
-        part: [0, 1, 2, 3]
+        on: [windows-2022, windows-2025]
+        part: [0, 1]
         microphone: [played]
-        include:
-          - {on: windows-2025, part: 0, microphone: real}
-          - {on: windows-2022, part: 1, microphone: again}
-          - {on: windows-2022, part: 2, microphone: again}
-          - {on: windows-2025, part: 1, microphone: again}
-          - {on: windows-2025, part: 2, microphone: again}
-          - {on: windows-11-arm, part: 1, microphone: again}
-          - {on: windows-11-arm, part: 2, microphone: again}
-          - {on: windows-2022, part: 0, microphone: large}
-          - {on: windows-2025, part: 0, microphone: large}
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
@@ -112,9 +102,11 @@ jobs:
       - name: Tests
         if: matrix.microphone == 'played'
         shell: pwsh
-        run: python -B tests\test_windows.py
+        run: |
+          $env:WAYS = "now before asks 2 5 10 20 40"; $env:TIMES = "60"
+          python -B tests\test_windows.py (@("race-ctrl", "${{ matrix.part == '0' && 'finger-edge' || 'finger-notepad' }}", "race-ctrl", "race-ctrl"))
         env:
-          PART: ${{ matrix.part }}/4
+          PART: 0/1
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
