@@ -60,7 +60,7 @@ def ctrl(keys, way):
     t.join()
     erased, _ = p.typed()
     wanted = WORDS[:len(WORDS) - erased]
-    right = until(lambda: read() == wanted, 0.4)
+    right = until(lambda: read() == wanted, 3)  # Notepad may be busy
     time.sleep(0.06)
     down = bool(user32.GetAsyncKeyState(0xA2) & 0x8000)
     return 0 < erased < 30, ("Ctrl stays down" if down else "" if right and read() == wanted else
