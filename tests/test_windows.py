@@ -616,7 +616,7 @@ def race(how):
         now = out["now"]
         assert now["hits"] >= 5, f"too few at the right moment, so this has tested nothing: {out}"
         assert not now["wrong"] or len(out) > 1, out
-        return json.dumps(out)[:2500]
+        return json.dumps(out)[:2500] + "\n" + p.stderr[-9000:]
     return test
 
 

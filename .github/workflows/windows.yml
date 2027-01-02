@@ -38,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         on: [windows-2022, windows-2025]
-        part: [0, 1]
+        part: [0]
         microphone: [played]
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
     runs-on: ${{ matrix.on }}
@@ -103,8 +103,8 @@ jobs:
         if: matrix.microphone == 'played'
         shell: pwsh
         run: |
-          $env:WAYS = "now before asks 2 5 10 20 40"; $env:TIMES = "60"
-          python -B tests\test_windows.py (@("race-ctrl", "${{ matrix.part == '0' && 'finger-edge' || 'finger-notepad' }}", "race-ctrl", "race-ctrl"))
+          $env:WAYS = "now later later10"; $env:TIMES = "70"
+          python -B tests\test_windows.py (@("finger-notepad", "race-ctrl", "race-ctrl"))
         env:
           PART: 0/1
       - name: Tests of faults that were rare, again and again

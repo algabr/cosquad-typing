@@ -63,10 +63,38 @@ def protection(keys, way):
     return {"now": now, "before": lambda p: None}.get(way, longer)
 
 
+seen = []  # what the hook got: when, the key, its end, its flags, the app's mark, and whether it was kept back
+
+
+def watch(keys, way):
+    """Notes each key. With "later", Ctrl waits outside of the hook, until the rest of the text has been held back."""
+    keep, late, own = type(keys)._keep_back.__get__(keys), [], (windows.OURS, windows.ALONE, windows.THROUGH)
+
+    def again():
+        events, late[:] = [(vk, 0, up) for vk, up in late], []
+        windows.press(events, windows.ALONE)
+
+    def noted(k, up):
+        p, mine = keys.piece, k.flags & 0x10 and k.extra & 0xFFFFFFFF in own
+        if way.startswith("later") and k.vk in windows.MODIFIERS and not mine and (late or not up and p is not None and not p.done):
+            p.broken = True
+            late.append((k.vk, up))
+            hidden = True
+        else:
+            hidden = keep(k, up)
+        seen.append((round(time.perf_counter() * 1000, 2), hex(k.vk), "up" if up else "down", hex(k.flags), k.extra & 0xFFFFFFFF in own, bool(hidden)))
+        if late and mine and p.done:
+            threading.Timer(int(way[5:] or 0) / 1000, again).start()
+        return hidden
+    keys._keep_back = noted
+
+
 def ctrl(keys, way):
     """Deletes 30 letters, and presses Ctrl meanwhile. Returns whether that was in time, and what is wrong."""
     put(WORDS)
-    keys._let_arrive = protection(keys, way)
+    keys._let_arrive = protection(keys, "before" if way.startswith("later") else way)
+    watch(keys, way)
+    seen.clear()
     t = later(random.uniform(0, 0.012), lambda: windows.press([(0xA2, 0, False)], 0), lambda: windows.press([(0xA2, 0, True)], 0))
     p = keys.send(window, 30, "")
     until(lambda: p.done, 2)
@@ -75,7 +103,17 @@ def ctrl(keys, way):
     wanted = WORDS[:len(WORDS) - erased]
     right = until(lambda: read() == wanted, 0.4)
     time.sleep(0.06)
-    return 0 < erased < 30, "" if right and read() == wanted else f"{erased} deleted, as the app thinks, but there is {read()!r}"
+    wrong = not (right and read() == wanted)
+    if 0 < erased < 30:
+        at = next((i for i, e in enumerate(seen) if e[1] == "0xa2"), 0)
+        group = f"{way}, {'wrong' if wrong else 'right'}, after the {'press' if at % 2 else 'end'} of a Backspace, {erased % 5} of a word"
+        groups[group] = groups.get(group, 0) + 1
+        if wrong and examples.get(way, 0) < 2 or not wrong and not examples.get("right " + way):
+            name = way if wrong else "right " + way
+            examples[name] = examples.get(name, 0) + 1
+            print("EXAMPLE", name, erased, len(read()), [(round(e[0] - seen[at][0], 2), *e[1:]) for e in seen[max(0, at - 4):at + 8]], "others:",
+                  [e for e in seen if e[1] not in ("0x8", "0xa2")][:6], file=sys.stderr)
+    return 0 < erased < 30, "" if not wrong else f"{erased} deleted, as the app thinks, but there is {read()!r}"
 
 
 def click(keys, way):
@@ -109,6 +147,7 @@ def click(keys, way):
     return True, "" if got in (whole, whole[:-5] + "YZ") or got.replace("YZ", "") == whole else f"{got!r}"
 
 
+groups, examples = {}, {}
 click.n = 0
 start = windows.Point()
 user32.GetCursorPos(ctypes.byref(start))
@@ -125,5 +164,7 @@ for i in range(TIMES * len(result)):
         result[name]["wrong"].append(wrong)
 for r in result.values():
     r["wrong"] = [len(r["wrong"]), *r["wrong"][:3 if len(result) == 1 else 1]] if r["wrong"] else []
+for group in sorted(groups):
+    print("GROUP", groups[group], group, file=sys.stderr)
 print(json.dumps(result), flush=True)  # os._exit doesn't
 os._exit(0)
