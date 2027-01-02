@@ -38,8 +38,18 @@ jobs:
       fail-fast: false
       matrix:
         on: [windows-2022, windows-2025, windows-11-arm]
-        part: [0, 1, 2]
+        part: [0, 1, 2, 3]
         microphone: [played]
+        include:
+          - {on: windows-2025, part: 0, microphone: real}
+          - {on: windows-2022, part: 1, microphone: again}
+          - {on: windows-2022, part: 2, microphone: again}
+          - {on: windows-2025, part: 1, microphone: again}
+          - {on: windows-2025, part: 2, microphone: again}
+          - {on: windows-11-arm, part: 1, microphone: again}
+          - {on: windows-11-arm, part: 2, microphone: again}
+          - {on: windows-2022, part: 0, microphone: large}
+          - {on: windows-2025, part: 0, microphone: large}
     name: ${{ matrix.on }} ${{ matrix.microphone == 'real' && 'with a microphone' || matrix.microphone == 'again' && format('again {0}', matrix.part) || matrix.microphone == 'large' && 'large' || matrix.part }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
@@ -102,17 +112,9 @@ jobs:
       - name: Tests
         if: matrix.microphone == 'played'
         shell: pwsh
-        run: |
-          if ("${{ matrix.part }}" -eq "0") {  # many times, and every other time without the repair
-            $env:COMPARE = "1"; $env:TIMES = "${{ matrix.on == 'windows-2022' && '250' || '150' }}"
-            python -B tests\test_windows.py (@("race-ctrl", "race-click") * 3)
-          } elseif ("${{ matrix.part }}" -eq "1") {
-            python -B tests\test_windows.py (@("stop-while-deleting") * 16)
-          } else {
-            python -B tests\test_windows.py (@("typing-and-clicking", "left-out", "changing-windows", "notepad-fast") * 3)
-          }
+        run: python -B tests\test_windows.py
         env:
-          PART: 0/1
+          PART: ${{ matrix.part }}/4
       - name: Tests of faults that were rare, again and again
         if: matrix.microphone == 'again'
         shell: pwsh
