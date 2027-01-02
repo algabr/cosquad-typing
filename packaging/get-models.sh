@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
 revision=0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
 mkdir -p models
+is() { [ "$(sha256sum < "$1" 2>/dev/null | cut -d' ' -f1)" = "$2" ]; }  # the Mac's sha256sum can't check by itself
 get() {
-    if ! echo "$2  models/$1" | sha256sum --check --status 2>/dev/null; then
+    if ! [ -f "models/$1" ] || ! is "models/$1" "$2"; then
         curl -fsSL "https://huggingface.co/TelegramMessenger/TinyASR/resolve/$revision/models/$1.gz" | gunzip > "models/$1.part"
-        echo "$2  models/$1.part" | sha256sum --check --status || { echo "$1 has a wrong checksum" >&2; exit 1; }
+        is "models/$1.part" "$2" || { echo "$1 has a wrong checksum" >&2; exit 1; }
         mv "models/$1.part" "models/$1"
     fi
 }
